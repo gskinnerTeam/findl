@@ -1,44 +1,39 @@
-import * as cliProgress from 'cli-progress';
+export type Ecosystem = 'npm' | 'pub' | 'cocoapods' | 'swift' | 'maven' | string;
 
-export type QueueItem = {
-    // Name from the package.json
-    name: string;
-
-    // Parent folder on the disk
-    parent: string;
-
-    // The main repository url.
-    repositoryURL: string | null;
-
-    // The top level repository.
-    mainRepositoryURL: string | null;
-    license?: string;
-    description?: string;
-    licenseUrl: string | null;
-    licenseUrlIsValid: boolean | null;
-    licenseIsValid: boolean | null;
-    missingLicenseReason?: 'no-local' | 'no-web' | 'missing-repo';
-};
-
-export type LicenseResult = {
-    license: string | null;
-    licenseUrl: string;
-};
-
-export enum DependencyType {
-    npm = 'npm',
-    yarnBerry = 'yarnBerry',
-    dart = 'dart',
+export enum Risk {
+    low = 'low',
+    medium = 'medium',
+    high = 'high',
+    // A license grant couldn't categorise, usually a non-SPDX or proprietary one.
+    unknown = 'unknown',
 }
 
-export type ProjectType = {
-    type: DependencyType;
-    anchorFile: string;
-    createDependencyList: (logDeep?: boolean) => Promise<QueueItem[]>;
-    processor: (queueItem: QueueItem, cb: () => void) => Promise<void>;
+export type Package = {
+    ecosystem: Ecosystem;
+    name: string;
+    version: string;
+    /** SPDX ids/expressions where possible, otherwise the declared name. Empty if none found. */
+    licenses: string[];
+    description?: string;
+    url?: string;
+    purl?: string;
+    /** The project depends on this directly (as opposed to transitively). */
+    direct: boolean;
+    /** File the package was found in, relative to cwd. */
+    source: string;
+    risk?: Risk;
 };
 
-export type ProgressBar = Pick<
-    cliProgress.SingleBar,
-    'start' | 'stop' | 'update'
->;
+export type Options = {
+    cwd: string;
+    out: string;
+    deep: boolean;
+    dev: boolean;
+    gradle: boolean;
+    offline: boolean;
+    check: boolean;
+    verbose: boolean;
+    /** Markdown summary of issues (PR description, job summary). */
+    summary?: string;
+    json?: string;
+};

@@ -1,10 +1,13 @@
 {
     "name": "findl",
     "version": "0.7.2",
-    "description": "Output all the third-party licenses used in your node or dart based project.",
+    "description": "List the third-party packages and licenses your app ships: npm, Dart/Flutter, CocoaPods, Swift packages and Android (Gradle). Powered by syft and grant.",
     "main": "lib/index.js",
     "bin": {
         "findl": "bin/findl.js"
+    },
+    "engines": {
+        "node": ">=18.17"
     },
     "scripts": {
         "build": "vite build",
@@ -23,30 +26,15 @@
         "url": "git+https://github.com/gskinnerTeam/findl.git"
     },
     "dependencies": {
-        "@octokit/rest": "^22.0.0",
-        "async": "^3.2.3",
-        "cli-progress": "^3.10.0",
         "colors": "^1.4.0",
-        "fs-extra": "^10.0.1",
-        "glob": "^10.3.10",
         "ignore": "^5.3.0",
-        "node-fetch": "2.6.6",
-        "package-json": "^7.0.0",
-        "resolve-package-path": "^4.0.3",
         "yaml": "^2.3.4",
-        "yamljs": "^0.3.0",
         "yargs": "^17.4.0"
     },
     "devDependencies": {
-        "@types/async": "^3.2.12",
-        "@types/cli-progress": "^3.9.2",
-        "@types/fs-extra": "^9.0.13",
         "@types/node": "^24.4.0",
-        "@types/node-fetch": "^2.6.1",
-        "@types/yamljs": "^0.2.31",
         "@types/yargs": "^17.0.10",
         "@vitest/ui": "^3.2.4",
-        "type-fest": "^2.5.1",
         "typescript": "^5.8.3",
         "vite": "^7.1.5",
         "vitest": "^3.2.4"

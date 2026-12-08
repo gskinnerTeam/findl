@@ -1,0 +1,26 @@
+Using expo modules
+  - expo-constants (18.0.13)
+
+------------------------------------------------------------
+Project ':app'
+------------------------------------------------------------
+
+releaseRuntimeClasspath - Runtime classpath of '/release'.
++--- org.jetbrains.kotlin:kotlin-stdlib:2.1.20 -> 2.1.21
+|    +--- org.jetbrains:annotations:13.0 -> 23.0.0
+|    +--- org.jetbrains.kotlin:kotlin-stdlib-common:2.1.21 (c)
+|    \--- org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.8.0 -> 1.9.10 (c)
++--- project :react-native-async-storage_async-storage
+|    \--- com.facebook.react:react-native:+ -> com.facebook.react:react-android:0.81.5
+|         +--- androidx.appcompat:appcompat:1.7.1
+|         |    \--- org.jetbrains:annotations:13.0 -> 23.0.0 (*)
+|         \--- com.facebook.fbjni:fbjni:0.7.0
++--- com.facebook.fresco:fresco:3.6.0
+|    \--- com.facebook.fresco:imagepipeline:{strictly 3.6.0} -> 3.6.0
++--- com.example:broken:1.0 FAILED
+\--- project :expo
+     \--- project :expo-modules-core
+          \--- androidx.core:core-ktx:1.17.0
+
+(c) - A dependency constraint, not a dependency.
+(*) - Indicates repeated occurrences of a transitive dependency subtree.

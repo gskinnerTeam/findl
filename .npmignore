@@ -8,3 +8,4 @@ biome.json
 installed-packages.md
 tests/
 .nvmrc
+vendor/
