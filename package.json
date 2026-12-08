@@ -1,6 +1,6 @@
 {
     "name": "findl",
-    "version": "0.7.2",
+    "version": "1.0.0",
     "description": "List the third-party packages and licenses your app ships: npm, Dart/Flutter, CocoaPods, Swift packages and Android (Gradle). Powered by syft and grant.",
     "main": "lib/index.js",
     "bin": {
@@ -17,6 +17,7 @@
         "test:run": "vitest run",
         "test:ui": "vitest --ui",
         "test:coverage": "vitest run --coverage",
+        "postinstall": "node lib/install.js",
         "prepublishOnly": "yarn build"
     },
     "author": "wdamien",
