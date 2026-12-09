@@ -1,61 +1,39 @@
 /// <reference types="vitest" />
-import { defineConfig } from 'vite';
+import { builtinModules } from 'module';
 import { resolve } from 'path';
+import { defineConfig } from 'vite';
+import pkg from './package.json';
 
 export default defineConfig({
     test: {
         globals: true,
         environment: 'node',
-        setupFiles: ['./tests/setup.ts'],
-        include: ['**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}'],
-        exclude: [
-            '**/node_modules/**',
-            '**/dist/**',
-            '**/lib/**',
-            '**/findl-tests/**',
-        ],
+        include: ['tests/**/*.test.ts'],
     },
     build: {
         lib: {
-            entry: resolve(__dirname, 'index.ts'),
+            entry: {
+                index: resolve(__dirname, 'index.ts'),
+                // npm postinstall: downloads syft and grant into vendor/.
+                install: resolve(__dirname, 'src/install.ts'),
+            },
             name: 'findl',
-            fileName: 'index',
+            fileName: (_format, name) => `${name}.js`,
             formats: ['cjs'],
         },
         rollupOptions: {
-            external: [
-                // Node.js built-ins
-                'fs',
-                'path',
-                'os',
-                'child_process',
-                'https',
-                'url',
-                // Dependencies that should remain external
-                'async',
-                'cli-progress',
-                'colors/safe',
-                'fs-extra',
-                'package-json',
-                'type-fest',
-                'yamljs',
-                'yargs',
-                'node-fetch',
-                '@octokit/rest',
-                '@octokit/auth-token',
-                'glob',
-                'resolve-package-path',
-                'yaml',
-                'ignore',
-            ],
+            // Stable names: lib/ is committed.
+            output: { chunkFileNames: '[name].js' },
+            // Node built-ins and runtime dependencies stay as require() calls.
+            external: (id) =>
+                id.startsWith('node:') ||
+                builtinModules.includes(id) ||
+                Object.keys(pkg.dependencies).some(
+                    (dep) => id === dep || id.startsWith(`${dep}/`),
+                ),
         },
         outDir: 'lib',
-        target: 'node14',
+        target: 'node18',
         minify: true,
-    },
-    resolve: {
-        alias: {
-            '@': resolve(__dirname, 'src'),
-        },
     },
 });
