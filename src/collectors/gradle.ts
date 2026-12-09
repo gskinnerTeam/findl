@@ -20,6 +20,11 @@ export type Coordinate = {
     direct: boolean;
     /** Gradle modules (e.g. a React Native library) that declare it. Empty when the app declares it itself. */
     via: string[];
+    /**
+     * Shortest chain down to it: the declaring module (none when the app declares
+     * the first artifact) and the group:artifact names from there.
+     */
+    path: { module?: string; artifacts: string[] };
 };
 
 const TREE_LINE = /^([| ]*)[+\\]--- (.+)$/;
@@ -35,6 +40,7 @@ export const parseDependencyTree = (output: string) => {
     const projects = new Set<string>();
     const kinds: ('project' | 'module')[] = [];
     const names: string[] = [];
+    const chains: { module?: string; artifacts: string[] }[] = [];
 
     for (const line of output.split(/\r?\n/)) {
         const match = line.match(TREE_LINE);
@@ -45,14 +51,17 @@ export const parseDependencyTree = (output: string) => {
         const content = match[2].replace(/\s+\((\*|c|n)\)$/, '');
         const isConstraint = /\((c|n)\)$/.test(match[2]);
         const parentKind = depth === 0 ? 'project' : kinds[depth - 1];
+        const parentChain = depth === 0 ? { artifacts: [] } : chains[depth - 1];
 
         if (content.startsWith('project ')) {
             kinds[depth] = 'project';
             names[depth] = content.slice('project '.length).split(' ')[0];
             projects.add(names[depth]);
+            chains[depth] = { module: names[depth].replace(/^:/, ''), artifacts: [] };
             continue;
         }
         kinds[depth] = 'module';
+        chains[depth] = parentChain;
         if (isConstraint || content.includes(' FAILED')) {
             continue;
         }
@@ -68,10 +77,15 @@ export const parseDependencyTree = (output: string) => {
         const id = `${group}:${artifact}:${finalVersion}`;
         const existing = coordinates.get(id);
         const direct = parentKind === 'project';
+        const chain = { module: parentChain.module, artifacts: [...parentChain.artifacts, `${group}:${artifact}`] };
+        chains[depth] = chain;
         if (existing) {
             existing.direct ||= direct;
+            if (chain.artifacts.length < existing.path.artifacts.length) {
+                existing.path = chain;
+            }
         } else {
-            coordinates.set(id, { group, artifact, version: finalVersion, direct, via: [] });
+            coordinates.set(id, { group, artifact, version: finalVersion, direct, via: [], path: chain });
             declarers.set(id, { app: false, modules: new Set() });
         }
         if (direct) {
@@ -324,10 +338,17 @@ export const collectGradle = async (options: Options): Promise<Package[]> => {
             const name = `${c.group}:${c.artifact}`;
             const id = `${name}@${c.version}`;
             const via = c.via.map((m) => npmNameForModule(m, npmDirs));
+            const pathTo = [
+                ...(c.path.module ? [npmNameForModule(c.path.module, npmDirs)] : []),
+                ...c.path.artifacts,
+            ];
             const existing = packages.get(id);
             if (existing) {
                 existing.direct ||= c.direct;
                 existing.via = unique([...(existing.via ?? []), ...via]);
+                if (pathTo.length < (existing.path?.length ?? Infinity)) {
+                    existing.path = pathTo;
+                }
                 continue;
             }
             packages.set(id, {
@@ -338,12 +359,19 @@ export const collectGradle = async (options: Options): Promise<Package[]> => {
                 purl: `pkg:maven/${c.group}/${c.artifact}@${c.version}`,
                 direct: c.direct,
                 via,
+                path: pathTo,
                 source: `${relRoot}/app (${CONFIGURATION})`,
             });
         }
     }
 
-    const list = [...packages.values()].filter((p) => options.deep || p.direct);
+    // Every artifact, transitive ones included: --check covers the whole tree.
+    const list = [...packages.values()];
+    for (const pkg of list) {
+        if (pkg.direct) {
+            delete pkg.path;
+        }
+    }
     if (list.length > 0) {
         log.info(`Reading licenses for ${list.length} Android artifacts…`);
         await mapLimit(list, 8, async (pkg) => {

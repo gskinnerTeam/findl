@@ -48,17 +48,27 @@ export const parsePodfileLock = (text: string) => {
     };
     const external = lock['EXTERNAL SOURCES'] ?? {};
     const direct = new Set((lock.DEPENDENCIES ?? []).map(podName));
+    // Root pod → root pods it depends on (subspecs collapse into their root pod).
+    const graph = new Map<string, Set<string>>();
     for (const entry of lock.PODS ?? []) {
         if (typeof entry === 'string') {
             continue;
         }
         for (const [pod, deps] of Object.entries(entry)) {
-            if (external[podName(pod)]) {
+            const name = podName(pod);
+            const edges = graph.get(name) ?? new Set<string>();
+            graph.set(name, edges);
+            for (const dep of (deps ?? []).map(podName)) {
+                if (dep !== name) {
+                    edges.add(dep);
+                }
+            }
+            if (external[name]) {
                 (deps ?? []).forEach((d) => direct.add(podName(d)));
             }
         }
     }
-    return { direct, external };
+    return { direct, external, graph };
 };
 
 /** Path of a podspec in the CocoaPods "trunk" layout: Specs/a/b/c/Name/version/Name.podspec.json. */
@@ -101,8 +111,9 @@ export const enrichPods = async (
         const lockFile = path.join(options.cwd, source);
         const dir = path.dirname(lockFile);
         const podsDir = path.join(dir, 'Pods');
-        const { direct, external } = parsePodfileLock(readText(lockFile) ?? '');
+        const { direct, external, graph } = parsePodfileLock(readText(lockFile) ?? '');
         const seen = new Set<string>();
+        const fromLock: Package[] = [];
 
         for (const pkg of pkgs.filter((p) => p.source === source)) {
             const name = rootName(pkg.name);
@@ -124,6 +135,7 @@ export const enrichPods = async (
             pkg.purl = `pkg:cocoapods/${name}@${pkg.version}`;
             pkg.direct = direct.has(name);
             kept.push(pkg);
+            fromLock.push(pkg);
 
             applySpec(
                 pkg,
@@ -138,9 +150,16 @@ export const enrichPods = async (
                     pkg.licenses = [license];
                 }
             }
-            if (pkg.licenses.length === 0 && !ext && (options.deep || pkg.direct)) {
+            if (pkg.licenses.length === 0 && !ext) {
                 remote.push(pkg);
             }
+        }
+
+        const byName = new Map(fromLock.map((p) => [p.name, p]));
+        for (const pkg of fromLock) {
+            pkg.dependsOn = [...(graph.get(pkg.name) ?? [])]
+                .map((d) => byName.get(d))
+                .filter((d): d is Package => d !== undefined);
         }
     }
 

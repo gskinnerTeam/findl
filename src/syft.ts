@@ -3,6 +3,7 @@ import { Ecosystem, Package } from './types';
 import { exec, unique } from './util';
 
 export type SyftArtifact = {
+    id: string;
     name: string;
     version: string;
     type: string;
@@ -10,6 +11,10 @@ export type SyftArtifact = {
     licenses?: { value?: string; spdxExpression?: string }[];
     locations?: { path: string }[];
 };
+
+export type SyftRelationship = { parent: string; child: string; type: string };
+
+export type SyftScan = { artifacts: SyftArtifact[]; relationships: SyftRelationship[] };
 
 // Lockfiles describe everything we need; these folders only hold installed copies,
 // build output or tooling, and scanning them adds noise (gradle-wrapper.jar, hermesc DLLs…).
@@ -44,7 +49,7 @@ export const scanDirectory = async (
     syft: string,
     dir: string,
     options: { dev: boolean },
-): Promise<SyftArtifact[]> => {
+): Promise<SyftScan> => {
     const args = [
         'scan',
         `dir:${dir}`,
@@ -65,7 +70,8 @@ export const scanDirectory = async (
     if (result.code !== 0) {
         throw new Error(`syft failed: ${result.stderr.trim()}`);
     }
-    return JSON.parse(result.stdout).artifacts ?? [];
+    const json = JSON.parse(result.stdout);
+    return { artifacts: json.artifacts ?? [], relationships: json.artifactRelationships ?? [] };
 };
 
 export const toPackage = (artifact: SyftArtifact): Package => ({
@@ -81,3 +87,19 @@ export const toPackage = (artifact: SyftArtifact): Package => ({
     direct: true,
     source: (artifact.locations?.[0]?.path ?? '').replace(/^\//, ''),
 });
+
+/**
+ * Packages for every scanned artifact, linked by syft's `dependency-of`
+ * relationships (the relationship's parent is a dependency of its child).
+ */
+export const toPackages = (scan: SyftScan): Package[] => {
+    const byId = new Map(scan.artifacts.map((a) => [a.id, toPackage(a)]));
+    for (const r of scan.relationships) {
+        const dependency = byId.get(r.parent);
+        const dependent = byId.get(r.child);
+        if (r.type === 'dependency-of' && dependency && dependent && dependency !== dependent) {
+            (dependent.dependsOn ??= []).push(dependency);
+        }
+    }
+    return [...byId.values()];
+};

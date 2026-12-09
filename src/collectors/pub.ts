@@ -163,11 +163,20 @@ export const enrichPub = async (
                 pkg.description ??= spec?.description?.trim();
                 pkg.url ??= cleanRepoUrl(spec?.repository ?? spec?.homepage);
             }
-            const wanted = options.deep || pkg.direct;
-            if (wanted && entry.source === 'hosted' && (pkg.licenses.length === 0 || !pkgDir)) {
+            if (entry.source === 'hosted' && (pkg.licenses.length === 0 || !pkgDir)) {
                 remote.push(pkg);
-            } else if (wanted && entry.source === 'git' && pkg.licenses.length === 0) {
+            } else if (entry.source === 'git' && pkg.licenses.length === 0) {
                 gitHosted.push(pkg);
+            }
+        }
+
+        const byName = new Map(kept.filter((k) => k.source === source).map((k) => [k.name, k]));
+        for (const node of graph?.packages ?? []) {
+            const pkg = byName.get(node.name);
+            if (pkg) {
+                pkg.dependsOn = (node.dependencies ?? [])
+                    .map((d) => byName.get(d))
+                    .filter((d): d is Package => d !== undefined);
             }
         }
     }

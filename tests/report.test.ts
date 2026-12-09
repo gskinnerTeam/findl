@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { combineRisks, toCycloneDX, toRisk } from '../src/grant';
-import { issueCount, renderMarkdown, renderSummaryMarkdown, summarize, toEntries, toJSON } from '../src/report';
+import { issueCount, pathLabel, renderMarkdown, renderSummaryMarkdown, summarize, toEntries, toJSON } from '../src/report';
 import { assetName, platformKey, TOOLS } from '../src/tools';
 import { Package, Risk } from '../src/types';
 import { cleanRepoUrl, mapLimit } from '../src/util';
@@ -111,7 +111,7 @@ describe('summary', () => {
         const md = renderSummaryMarkdown(summarize(pkgs, { name: '.grant.yaml', denied: [pkgs[2]] }), 'installed-packages.md');
         expect(md).toContain('findl listed **4 packages** (JavaScript: npm: 2, Dart / Flutter (pub): 1, Android: Maven / Gradle: 1) in `installed-packages.md`.');
         expect(md).toContain('### ✖ License policy failed (.grant.yaml)');
-        expect(md).toContain('| [gtween](https://github.com/a/gtween) | 1.0.0 | none | Dart / Flutter (pub) | `pubspec.lock` |');
+        expect(md).toContain('| [gtween](https://github.com/a/gtween) | 1.0.0 | none | Dart / Flutter (pub) | direct | `pubspec.lock` |');
         expect(md).not.toContain('No license issues found.');
     });
 
@@ -131,6 +131,49 @@ describe('summary', () => {
         expect(json.summary).toMatchObject({ total: 4, missing: 1, review: 1, policy: null });
         expect(json.packages.map((p) => p.risk)).toEqual(['low', 'medium', 'unknown', 'missing']);
         expect(json.packages.every((p) => Array.isArray(p.via))).toBe(true);
+        expect(json.packages.every((p) => p.path === null)).toBe(true);
+    });
+
+    describe('transitive dependencies', () => {
+        const listed = [pkg({ name: 'my-mit-module', risk: Risk.low })];
+        const helper = pkg({ name: 'helper', risk: Risk.low, direct: false, path: ['my-mit-module', 'helper'] });
+        const gpl = pkg({
+            name: 'gpl-child',
+            version: '2.0.0',
+            licenses: ['GPL-3.0-only'],
+            risk: Risk.high,
+            direct: false,
+            path: ['my-mit-module', 'helper', 'gpl-child'],
+        });
+        const all = [...listed, helper, gpl];
+        const f = summarize(listed, { name: 'findl default policy', denied: [gpl] }, all);
+
+        it('checks every package but only surfaces transitive ones with issues', () => {
+            expect(f.total).toBe(1);
+            expect(f.checked).toBe(3);
+            expect(f.permissive.map((e) => e.name)).toEqual(['my-mit-module']);
+            expect(f.strongCopyleft.map((e) => e.name)).toEqual(['gpl-child']);
+            expect(f.policy?.denied.map((e) => e.name)).toEqual(['gpl-child']);
+            expect(issueCount(f)).toBe(1);
+        });
+
+        it('shows the path to each one in the summary', () => {
+            const md = renderSummaryMarkdown(f, 'installed-packages.md');
+            expect(md).toContain('and checked **3 packages**, including transitive dependencies.');
+            expect(md).toContain("1 package with issues isn't listed in `installed-packages.md`");
+            expect(md).toContain('| GPL-3.0-only | JavaScript: npm | my-mit-module → helper → gpl-child |');
+        });
+
+        it('labels direct packages and their via package', () => {
+            const [entry] = toEntries([pkg({ ecosystem: 'maven', name: 'bcutil', via: ['expo-updates'] })]);
+            expect(pathLabel(entry)).toBe('expo-updates → bcutil');
+            const [unknown] = toEntries([pkg({ name: 'orphan', direct: false })]);
+            expect(pathLabel(unknown)).toBe('transitive (path unknown)');
+        });
+
+        it('leaves them out of the report', () => {
+            expect(renderMarkdown(listed)).not.toContain('gpl-child');
+        });
     });
 });
 

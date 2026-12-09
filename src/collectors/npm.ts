@@ -154,7 +154,8 @@ export const enrichNpm = async (
         if (m) {
             apply(pkg, m);
         }
-        if ((!m || pkg.licenses.length === 0) && (options.deep || pkg.direct)) {
+        // Transitive packages too: --check covers the whole tree.
+        if (!m || pkg.licenses.length === 0) {
             missing.push(pkg);
         }
     }

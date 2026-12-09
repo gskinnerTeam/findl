@@ -209,6 +209,26 @@ EXTERNAL SOURCES:
         expect(external.RNScreens[':path']).toBe('../node_modules/react-native-screens');
     });
 
+    it('reads the dependency graph between root pods', () => {
+        const { graph } = parsePodfileLock(`PODS:
+  - Firebase/Core (10.0.0):
+    - Firebase/CoreOnly
+    - FirebaseAnalytics (~> 10.0)
+  - Firebase/CoreOnly (10.0.0):
+    - FirebaseCore (= 10.0.0)
+  - FirebaseAnalytics (10.0.0):
+    - GoogleUtilities/Logger (~> 7.8)
+  - FirebaseCore (10.0.0)
+  - GoogleUtilities/Logger (7.12.0)
+
+DEPENDENCIES:
+  - Firebase/Core
+`);
+        expect([...(graph.get('Firebase') ?? [])]).toEqual(['FirebaseAnalytics', 'FirebaseCore']);
+        expect([...(graph.get('FirebaseAnalytics') ?? [])]).toEqual(['GoogleUtilities']);
+        expect([...(graph.get('FirebaseCore') ?? [])]).toEqual([]);
+    });
+
     it('maps local pods to their npm package', () => {
         expect(npmPackageForPath('../node_modules/react-native-screens')).toBe('react-native-screens');
         expect(npmPackageForPath('../node_modules/@react-native-async-storage/async-storage')).toBe(

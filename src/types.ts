@@ -21,6 +21,13 @@ export type Package = {
     direct: boolean;
     /** Packages that bring this one in, e.g. the React Native library whose Android module declares it. */
     via?: string[];
+    /** Packages this one depends on, where the lockfile or build records the graph. */
+    dependsOn?: Package[];
+    /**
+     * For a transitive package: package names from a direct dependency down to this
+     * one, e.g. ['my-mit-module', 'some-helper', 'gpl-child'].
+     */
+    path?: string[];
     /** File the package was found in, relative to cwd. */
     source: string;
     risk?: Risk;

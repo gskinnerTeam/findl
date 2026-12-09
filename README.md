@@ -47,7 +47,7 @@ Swift packages and git-hosted Dart packages fall back to the GitHub API, which a
 ## Options
 
 `--deep`
-By default only the packages you declare yourself are listed. If your audit requires everything in use, including transitive dependencies, use `--deep`.
+By default the report only lists the packages you declare yourself. If your audit requires everything in use, including transitive dependencies, use `--deep`. Either way, findl checks the licenses of the whole dependency tree: see [Transitive dependencies](#transitive-dependencies).
 
 `--dev`
 Include development dependencies (excluded by default).
@@ -59,7 +59,7 @@ Skip running Gradle. Resolving Android dependencies needs a working Android buil
 Only use local files: no registry, CDN or GitHub lookups.
 
 `--check`
-Exit with code 1 if any package breaks your license policy (findl errors exit with 2). Uses `.grant.yaml` in the project if there is one (see [grant's config](https://github.com/anchore/grant#configuration)); otherwise uses a default policy that allows common permissive licenses and requires every package to have one.
+Exit with code 1 if any package, transitive dependencies included, breaks your license policy (findl errors exit with 2). Uses `.grant.yaml` in the project if there is one (see [grant's config](https://github.com/anchore/grant#configuration)); otherwise uses a default policy that allows common permissive licenses and requires every package to have one.
 
 `--out`
 Report path, relative to `--cwd`. Default is `installed-packages.md`.
@@ -68,7 +68,7 @@ Report path, relative to `--cwd`. Default is `installed-packages.md`.
 Also write a short markdown summary of what needs attention (copyleft, licenses to review, missing licenses, policy failures). It's sized to work as a pull request description.
 
 `--json <file>`
-Also write every package with its license and risk, plus the summary counts, as JSON.
+Also write every listed package with its license and risk, plus the summary counts, as JSON. Transitive packages with an issue are included too, with `direct: false` and their dependency `path`.
 
 `--cwd`
 Default is `process.cwd()`.
@@ -116,6 +116,23 @@ After writing the report, findl groups packages by grant's risk category:
 - ‼️ strong copyleft (GPL, AGPL…)
 - ❓ licenses to review by hand (non-standard, proprietary or commercial, e.g. Google's Android SDK / ML Kit terms)
 - packages with no license found
+
+## Transitive dependencies
+
+An MIT package can still pull in copyleft code, and that code ships in your app all the same. So findl reads the licenses of every package in the dependency tree, and the risk summary and `--check` cover all of them. The report itself (`installed-packages.md`) stays a list of what you declare unless you pass `--deep`.
+
+A transitive package only shows up in the console summary, `--summary` and `--json` when it has an issue, with the path that pulls it in:
+
+```
+‼️  No license found: 4 packages.
+	valid-url 1.0.9 (yarn.lock)
+		https://github.com/ogt/valid-url
+		↳ expo → @expo/cli → json-schema-deref-sync → valid-url
+```
+
+Paths come from the lockfiles and builds that record the graph: npm/Yarn/pnpm lockfiles (through syft), `Podfile.lock`, Dart's package graph and Gradle's dependency tree. `Package.resolved` has no graph, so a transitive Swift package's path shows as unknown.
+
+When a lockfile has a graph, packages that no direct dependency leads to are only used by dev dependencies. findl leaves them out (syft can't always tell dev entries apart, e.g. in Yarn Berry lockfiles); `--dev` brings them back.
 
 ## CI / GitHub Actions
 

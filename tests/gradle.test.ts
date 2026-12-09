@@ -45,6 +45,22 @@ describe('parseDependencyTree', () => {
         expect(find('androidx.appcompat:appcompat')?.via).toEqual([]);
     });
 
+    it('records the shortest path from the declaring module', () => {
+        expect(find('androidx.appcompat:appcompat')?.path).toEqual({
+            module: 'react-native-async-storage_async-storage',
+            artifacts: ['com.facebook.react:react-android', 'androidx.appcompat:appcompat'],
+        });
+        // Also under appcompat, but the app's kotlin-stdlib path is shorter.
+        expect(find('org.jetbrains:annotations')?.path).toEqual({
+            module: undefined,
+            artifacts: ['org.jetbrains.kotlin:kotlin-stdlib', 'org.jetbrains:annotations'],
+        });
+        expect(find('com.facebook.fresco:imagepipeline')?.path.artifacts).toEqual([
+            'com.facebook.fresco:fresco',
+            'com.facebook.fresco:imagepipeline',
+        ]);
+    });
+
     it('lists project modules', () => {
         expect(projects).toEqual([
             ':react-native-async-storage_async-storage',

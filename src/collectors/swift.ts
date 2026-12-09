@@ -99,7 +99,7 @@ export const enrichSwift = async (
                     break;
                 }
             }
-            if (pkg.licenses.length === 0 && githubRepo(pkg.url) && (options.deep || pkg.direct)) {
+            if (pkg.licenses.length === 0 && githubRepo(pkg.url)) {
                 remote.push(pkg);
             }
         }

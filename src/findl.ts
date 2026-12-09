@@ -9,8 +9,9 @@ import { enrichPub } from './collectors/pub';
 import { enrichSwift } from './collectors/swift';
 import { applyLicenseRules, LICENSES_FILE, loadLicenseRules, packageMatcher } from './overrides';
 import { assessRisk, checkPolicy, writeSbom } from './grant';
-import { issueCount, printSummary, renderMarkdown, renderSummaryMarkdown, summarize, toJSON } from './report';
-import { scanDirectory, toPackage } from './syft';
+import { assignPaths, packageId, unreachable } from './paths';
+import { hasIssue, issueCount, printSummary, renderMarkdown, renderSummaryMarkdown, summarize, toJSON } from './report';
+import { scanDirectory, toPackages } from './syft';
 import { resolveTool } from './tools';
 import { Options, Package } from './types';
 import { findFiles, log, readJSON, readText, setOffline, setVerbose } from './util';
@@ -79,12 +80,18 @@ export const parseOptions = (argv: string[]): Options => {
 const dedupe = (pkgs: Package[]) => {
     const seen = new Map<string, Package>();
     for (const pkg of pkgs) {
-        const id = `${pkg.ecosystem}:${pkg.name}@${pkg.version}`;
+        const id = packageId(pkg);
         const existing = seen.get(id);
         if (existing) {
             existing.direct ||= pkg.direct;
             if (pkg.via) {
                 existing.via = [...new Set([...(existing.via ?? []), ...pkg.via])];
+            }
+            if (pkg.dependsOn) {
+                existing.dependsOn = [...(existing.dependsOn ?? []), ...pkg.dependsOn];
+            }
+            if (pkg.path && pkg.path.length < (existing.path?.length ?? Infinity)) {
+                existing.path = pkg.path;
             }
         } else {
             seen.set(id, pkg);
@@ -139,7 +146,7 @@ export const findl = async (options: Options): Promise<number> => {
     const grant = await resolveTool('grant');
 
     log.info('Scanning dependency files with syft…');
-    const scanned = (await scanDirectory(syft, options.cwd, { dev: options.dev })).map(toPackage);
+    const scanned = toPackages(await scanDirectory(syft, options.cwd, { dev: options.dev }));
     const byEcosystem = (eco: string) => scanned.filter((p) => p.ecosystem === eco);
     const known = ['npm', 'pub', 'cocoapods', 'swift'];
 
@@ -171,6 +178,17 @@ export const findl = async (options: Options): Promise<number> => {
         return 0;
     }
 
+    // How each transitive package is pulled in, before ignored packages leave gaps in the graph.
+    assignPaths(pkgs);
+    const devOnly = new Set(unreachable(pkgs));
+    if (devOnly.size > 0) {
+        log.info(
+            `Skipping ${devOnly.size} packages only dev dependencies use${options.dev ? '' : ' (--dev includes them)'}.`,
+        );
+        log.debug([...devOnly].map((p) => p.name).sort().join(', '));
+        pkgs = pkgs.filter((p) => !devOnly.has(p));
+    }
+
     const isIgnored = loadIgnore(options.cwd);
     const ignored = pkgs.filter(isIgnored);
     if (ignored.length > 0) {
@@ -185,8 +203,9 @@ export const findl = async (options: Options): Promise<number> => {
     const { changed, unused } = applyLicenseRules(pkgs, rules);
     unused.forEach((r) => log.warn(`${LICENSES_FILE} line ${r.line}: "${r.pattern}" doesn't match any package.`));
 
-    pkgs = pkgs.filter((p) => options.deep || p.direct);
-    const listedChanged = changed.filter((p) => pkgs.includes(p));
+    // The report lists what you declare (everything with --deep); the checks below cover the whole tree.
+    const listed = pkgs.filter((p) => options.deep || p.direct);
+    const listedChanged = changed.filter((p) => listed.includes(p));
     if (listedChanged.length > 0) {
         log.info(`Using ${LICENSES_FILE} for ${listedChanged.length} package${listedChanged.length === 1 ? '' : 's'}.`);
         log.debug(listedChanged.map((p) => `${p.name}: ${p.licenses[0]}`).join(', '));
@@ -202,9 +221,9 @@ export const findl = async (options: Options): Promise<number> => {
             const name = result.policy === 'findl default policy' ? result.policy : path.relative(options.cwd, result.policy);
             policy = { name, denied: result.denied };
         }
-        const findings = summarize(pkgs, policy);
+        const findings = summarize(listed, policy, pkgs);
 
-        fs.writeFileSync(options.out, renderMarkdown(pkgs));
+        fs.writeFileSync(options.out, renderMarkdown(listed));
         printSummary(findings, options.out);
 
         const summary = renderSummaryMarkdown(findings, path.relative(options.cwd, options.out));
@@ -212,7 +231,11 @@ export const findl = async (options: Options): Promise<number> => {
             fs.writeFileSync(options.summary, summary);
         }
         if (options.json) {
-            fs.writeFileSync(options.json, `${JSON.stringify(toJSON(pkgs, findings, version), null, 2)}\n`);
+            // Listed packages, plus any unlisted transitive package with an issue.
+            const isListed = new Set(listed);
+            const denied = new Set(policy?.denied);
+            const flagged = pkgs.filter((p) => !isListed.has(p) && (hasIssue(p) || denied.has(p)));
+            fs.writeFileSync(options.json, `${JSON.stringify(toJSON([...listed, ...flagged], findings, version), null, 2)}\n`);
         }
         if (process.env.GITHUB_STEP_SUMMARY) {
             fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);

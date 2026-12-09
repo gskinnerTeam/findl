@@ -31,6 +31,9 @@ export type Entry = {
     description?: string;
     url?: string;
     via: string[];
+    direct: boolean;
+    /** Shortest dependency path, for transitive packages. */
+    path?: string[];
 };
 
 /** One entry per ecosystem + name, merging versions (lists can hold several copies of a package). */
@@ -45,6 +48,10 @@ export const toEntries = (pkgs: Package[]): Entry[] => {
             entry.description ??= pkg.description;
             entry.url ??= pkg.url;
             entry.via = unique([...entry.via, ...(pkg.via ?? [])]);
+            entry.direct ||= pkg.direct;
+            if (pkg.path && pkg.path.length < (entry.path?.length ?? Infinity)) {
+                entry.path = pkg.path;
+            }
         } else {
             entries.set(id, {
                 ecosystem: pkg.ecosystem,
@@ -55,6 +62,8 @@ export const toEntries = (pkgs: Package[]): Entry[] => {
                 description: pkg.description,
                 url: pkg.url,
                 via: [...(pkg.via ?? [])],
+                direct: pkg.direct,
+                path: pkg.path,
             });
         }
     }
@@ -106,7 +115,10 @@ export const renderMarkdown = (pkgs: Package[]): string => {
 const plural = (n: number, word = 'package') => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 export type Findings = {
+    /** Packages listed in the report. */
     total: number;
+    /** Packages checked, transitive dependencies included. */
+    checked: number;
     byEcosystem: Record<string, number>;
     permissive: Entry[];
     weakCopyleft: Entry[];
@@ -117,19 +129,33 @@ export type Findings = {
     policy?: { name: string; denied: Entry[] };
 };
 
-export const summarize = (pkgs: Package[], policy?: { name: string; denied: Package[] }): Findings => {
+/** Anything but a permissive license: copyleft, unrecognised or missing. */
+export const hasIssue = (pkg: Package) => pkg.licenses.length === 0 || pkg.risk !== Risk.low;
+
+/**
+ * `listed` is what the report shows; `all` adds the transitive packages that were
+ * checked but not listed, which only appear here when they have an issue.
+ */
+export const summarize = (
+    listed: Package[],
+    policy?: { name: string; denied: Package[] },
+    all: Package[] = listed,
+): Findings => {
+    const isListed = new Set(listed);
+    const pkgs = [...listed, ...all.filter((p) => !isListed.has(p) && hasIssue(p))];
     const licensed = pkgs.filter((p) => p.licenses.length > 0);
     const at = (risk: Risk) => toEntries(licensed.filter((p) => p.risk === risk));
-    const entries = toEntries(pkgs);
+    const entries = toEntries(listed);
     return {
         total: entries.length,
+        checked: toEntries(all).length,
         byEcosystem: Object.fromEntries(
             sortEcosystems(unique(entries.map((e) => e.ecosystem))).map((eco) => [
                 eco,
                 entries.filter((e) => e.ecosystem === eco).length,
             ]),
         ),
-        permissive: at(Risk.low),
+        permissive: toEntries(listed.filter((p) => p.licenses.length > 0 && p.risk === Risk.low)),
         weakCopyleft: at(Risk.medium),
         strongCopyleft: at(Risk.high),
         // Licensed, but grant couldn't categorise the license (or it wasn't assessed).
@@ -142,6 +168,24 @@ export const summarize = (pkgs: Package[], policy?: { name: string; denied: Pack
 /** Packages someone should look at: everything but permissive licenses. */
 export const issueCount = (f: Findings) =>
     f.weakCopyleft.length + f.strongCopyleft.length + f.review.length + f.missing.length;
+
+/** Packages with an issue that aren't listed in the report. */
+const transitiveIssues = (f: Findings) =>
+    unique(
+        [...f.weakCopyleft, ...f.strongCopyleft, ...f.review, ...f.missing, ...(f.policy?.denied ?? [])]
+            .filter((e) => !e.direct)
+            .map((e) => `${e.ecosystem}:${e.name}`),
+    ).length;
+
+/** How a package gets into the app: "direct", "expo-updates → bcutil", or the transitive chain. */
+export const pathLabel = (e: Entry) => {
+    if (e.direct) {
+        return e.via.length > 0 ? `${[...e.via].sort((a, b) => a.localeCompare(b))[0]} → ${e.name}` : 'direct';
+    }
+    return e.path?.join(' → ') ?? 'transitive (path unknown)';
+};
+
+const consolePath = (e: Entry) => (e.direct ? '' : `\n\t\t↳ ${pathLabel(e)}`);
 
 const ecosystemCounts = (f: Findings) =>
     Object.entries(f.byEcosystem)
@@ -180,11 +224,15 @@ const SECTIONS = [
 export const printSummary = (f: Findings, outPath: string) => {
     console.log(colors.bold(colors.green(`\nSaved to: ${outPath}`)));
     console.log(colors.green(`Listed ${plural(f.total)} (${ecosystemCounts(f)}).`));
+    if (f.checked > f.total) {
+        console.log(colors.green(`Checked ${plural(f.checked)}, including transitive dependencies not listed.`));
+    }
 
     const lines: string[] = [];
     if (f.permissive.length > 0) {
         lines.push(colors.green(`✅  Permissive licenses: ${plural(f.permissive.length)}.`));
     }
+
     for (const section of SECTIONS) {
         const entries = f[section.key];
         if (entries.length === 0) {
@@ -194,8 +242,8 @@ export const printSummary = (f: Findings, outPath: string) => {
         const list = entries
             .map((e) =>
                 section.key === 'missing'
-                    ? `\t${e.name} ${e.versions.join(', ')} (${e.source})${e.url ? `\n\t\t${e.url}` : ''}`
-                    : `\t${e.name} ${licenseLabel(e.licenses)}`,
+                    ? `\t${e.name} ${e.versions.join(', ')} (${e.source})${e.url ? `\n\t\t${e.url}` : ''}${consolePath(e)}`
+                    : `\t${e.name} ${licenseLabel(e.licenses)}${consolePath(e)}`,
             )
             .join('\n');
         lines.push(color(`${section.icon}  ${section.title}: ${plural(entries.length)}. ${section.advice.replace(/`/g, '')}\n${list}`));
@@ -206,7 +254,7 @@ export const printSummary = (f: Findings, outPath: string) => {
                 ? colors.bold(
                       colors.red(
                           `✖  License policy (${f.policy.name}) failed for ${plural(f.policy.denied.length)}:\n${f.policy.denied
-                              .map((e) => `\t${e.name} ${e.versions.join(', ')} ${licenseLabel(e.licenses)}`)
+                              .map((e) => `\t${e.name} ${e.versions.join(', ')} ${licenseLabel(e.licenses)}${consolePath(e)}`)
                               .join('\n')}`,
                       ),
                   )
@@ -231,17 +279,19 @@ const table = (entries: Entry[]) => {
             (e) =>
                 `| ${e.url ? `[${cell(e.name)}](${e.url})` : cell(e.name)} | ${cell(e.versions.join(', '))} | ${cell(
                     e.licenses.join(', ') || 'none',
-                )} | ${cell(ecosystemTitle(e.ecosystem))} | \`${cell(e.source)}\` |`,
+                )} | ${cell(ecosystemTitle(e.ecosystem))} | ${cell(pathLabel(e))} | \`${cell(e.source)}\` |`,
         );
     const more = entries.length > MAX_ROWS ? `\n\n…and ${entries.length - MAX_ROWS} more.` : '';
-    return `| Package | Version | License | Ecosystem | Found in |\n| --- | --- | --- | --- | --- |\n${rows.join('\n')}${more}`;
+    return `| Package | Version | License | Ecosystem | Dependency path | Found in |\n| --- | --- | --- | --- | --- | --- |\n${rows.join('\n')}${more}`;
 };
 
 /** A short markdown summary of what needs attention, sized for a PR description. */
 export const renderSummaryMarkdown = (f: Findings, reportPath: string) => {
     const parts = [
         '## License report',
-        `findl listed **${plural(f.total)}** (${ecosystemCounts(f)}) in \`${reportPath}\`.`,
+        `findl listed **${plural(f.total)}** (${ecosystemCounts(f)}) in \`${reportPath}\`${
+            f.checked > f.total ? ` and checked **${plural(f.checked)}**, including transitive dependencies` : ''
+        }.`,
         [
             '| | Packages |',
             '| --- | --- |',
@@ -249,6 +299,14 @@ export const renderSummaryMarkdown = (f: Findings, reportPath: string) => {
             ...SECTIONS.map((s) => `| ${s.icon} ${s.title} | ${f[s.key].length} |`),
         ].join('\n'),
     ];
+    const transitive = transitiveIssues(f);
+    if (transitive > 0) {
+        parts.push(
+            `${plural(transitive)} with issues ${transitive === 1 ? "isn't" : "aren't"} listed in \`${reportPath}\` because ${
+                transitive === 1 ? "it's a transitive dependency" : "they're transitive dependencies"
+            }. The dependency path shows what pulls each one in.`,
+        );
+    }
     if (f.policy) {
         parts.push(
             f.policy.denied.length > 0
@@ -275,6 +333,7 @@ export const toJSON = (pkgs: Package[], f: Findings, version: string) => ({
     generatedAt: new Date().toISOString(),
     summary: {
         total: f.total,
+        checked: f.checked,
         byEcosystem: f.byEcosystem,
         permissive: f.permissive.length,
         weakCopyleft: f.weakCopyleft.length,
@@ -293,6 +352,7 @@ export const toJSON = (pkgs: Package[], f: Findings, version: string) => ({
         risk: p.licenses.length === 0 ? 'missing' : (p.risk ?? Risk.unknown),
         direct: p.direct,
         via: p.via ?? [],
+        path: p.path ?? null,
         description: p.description ?? null,
         url: p.url ?? null,
         source: p.source,
