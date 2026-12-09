@@ -22,7 +22,7 @@ In your project folder, after installing dependencies (`npm install`, `flutter p
 
 `findl`
 
-The report is written to `installed-packages.md`, with one entry per package: name, version, license, description and a link. Projects with more than one ecosystem get a section per ecosystem.
+The report is written to `installed-packages.md`, with one entry per package: name, version, license, description and a link. Packages are grouped into a section per ecosystem, such as `### JavaScript: npm (101)`.
 
 ### What's covered
 

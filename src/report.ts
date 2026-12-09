@@ -84,21 +84,17 @@ const viaLabel = (via: string[]) => {
     return `Included via ${shown}${sorted.length > MAX_VIA ? ` and ${sorted.length - MAX_VIA} more` : ''}`;
 };
 
-const renderEntry = (e: Entry) =>
-    `##### **${e.name} ${e.versions.filter((v) => v).join(', ')} ${licenseLabel(e.licenses)}**  \n\n${[
-        e.description?.trim(),
-        viaLabel(e.via),
-        link(e.url),
-    ]
-        .filter((l) => l)
-        .join('  \n')}`;
+const renderEntry = (e: Entry) => {
+    const via = viaLabel(e.via);
+    const details = [e.description?.trim(), via && `  * *${via}*`].filter((l) => l).join('  \n');
+    // A blank line ends the via bullet, or the link would render inside it.
+    const body = [details, link(e.url)].filter((l) => l).join(via ? '\n\n' : '  \n');
+    return `##### **${e.name} ${e.versions.filter((v) => v).join(', ')} ${licenseLabel(e.licenses)}**  \n\n${body}`;
+};
 
 export const renderMarkdown = (pkgs: Package[]): string => {
     const entries = toEntries(pkgs);
     const ecosystems = sortEcosystems(unique(entries.map((e) => e.ecosystem)));
-    if (ecosystems.length <= 1) {
-        return `${entries.map(renderEntry).join('  \n\n')}\n`;
-    }
     return `${ecosystems
         .map((ecosystem) => {
             const list = entries.filter((e) => e.ecosystem === ecosystem);

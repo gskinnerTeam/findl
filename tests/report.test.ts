@@ -16,14 +16,15 @@ const pkg = (overrides: Partial<Package>): Package => ({
 });
 
 describe('renderMarkdown', () => {
-    it('renders a flat list for a single ecosystem', () => {
+    it('adds a heading even for a single ecosystem', () => {
         const md = renderMarkdown([
             pkg({ name: 'zeta', description: 'Last', url: 'https://github.com/z/zeta' }),
             pkg({ name: 'Alpha', licenses: ['(MIT OR Apache-2.0)'] }),
             pkg({ name: 'none', licenses: [] }),
         ]);
         expect(md).toBe(
-            '##### **Alpha 1.0.0 (MIT OR Apache-2.0)**  \n\n  \n\n' +
+            '### JavaScript: npm (3)\n\n' +
+                '##### **Alpha 1.0.0 (MIT OR Apache-2.0)**  \n\n  \n\n' +
                 '##### **none 1.0.0 (no license found)**  \n\n  \n\n' +
                 '##### **zeta 1.0.0 (MIT)**  \n\nLast  \n[https://github.com/z/zeta](https://github.com/z/zeta)\n',
         );
@@ -53,12 +54,16 @@ describe('renderMarkdown', () => {
                 name: 'org.bouncycastle:bcutil-jdk15to18',
                 version: '1.81',
                 via: ['expo-updates'],
+                description: 'Bouncy Castle ASN.1 utility APIs.',
                 url: 'https://www.bouncycastle.org',
             }),
         ]);
         expect(md).toBe(
-            '##### **org.bouncycastle:bcutil-jdk15to18 1.81 (MIT)**  \n\n' +
-                'Included via expo-updates  \n[https://www.bouncycastle.org](https://www.bouncycastle.org)\n',
+            '### Android: Maven / Gradle (1)\n\n' +
+                '##### **org.bouncycastle:bcutil-jdk15to18 1.81 (MIT)**  \n\n' +
+                'Bouncy Castle ASN.1 utility APIs.  \n' +
+                '  * *Included via expo-updates*\n\n' +
+                '[https://www.bouncycastle.org](https://www.bouncycastle.org)\n',
         );
     });
 
