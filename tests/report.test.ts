@@ -37,7 +37,7 @@ describe('renderMarkdown', () => {
         ]);
         const headings = md.split('\n').filter((l) => l.startsWith('###'));
         expect(headings).toEqual([
-            '### npm (1)',
+            '### JavaScript: npm (1)',
             '##### **react 1.0.0 (MIT)**  ',
             '### iOS: CocoaPods (1)',
             '##### **Alamofire 1.0.0 (MIT)**  ',
@@ -77,7 +77,7 @@ describe('summary', () => {
 
     it('renders a markdown summary for a PR', () => {
         const md = renderSummaryMarkdown(summarize(pkgs, { name: '.grant.yaml', denied: [pkgs[2]] }), 'installed-packages.md');
-        expect(md).toContain('findl listed **4 packages** (npm: 2, Dart / Flutter (pub): 1, Android: Maven / Gradle: 1) in `installed-packages.md`.');
+        expect(md).toContain('findl listed **4 packages** (JavaScript: npm: 2, Dart / Flutter (pub): 1, Android: Maven / Gradle: 1) in `installed-packages.md`.');
         expect(md).toContain('### ✖ License policy failed (.grant.yaml)');
         expect(md).toContain('| [gtween](https://github.com/a/gtween) | 1.0.0 | none | Dart / Flutter (pub) | `pubspec.lock` |');
         expect(md).not.toContain('No license issues found.');

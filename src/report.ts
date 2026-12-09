@@ -3,7 +3,7 @@ import { Package, Risk } from './types';
 import { unique } from './util';
 
 const TITLES: Record<string, string> = {
-    npm: 'npm',
+    npm: 'JavaScript: npm',
     pub: 'Dart / Flutter (pub)',
     cocoapods: 'iOS: CocoaPods',
     swift: 'iOS: Swift Package Manager',
