@@ -134,6 +134,35 @@ describe('summary', () => {
         expect(json.packages.every((p) => p.path === null)).toBe(true);
     });
 
+    describe('licenses that disagree', () => {
+        const conflict = [
+            { source: 'package.json', licenses: ['ISC'] },
+            { source: 'LICENSE file', licenses: ['Apache-2.0'] },
+        ];
+        const wrong = pkg({ name: 'browser-sync-client', licenses: ['ISC', 'Apache-2.0'], licenseConflict: conflict, risk: Risk.low });
+        const deep = pkg({ ...wrong, name: 'deep-wrong', direct: false, path: ['react', 'deep-wrong'] });
+        const fine = pkg({ name: 'react', risk: Risk.low });
+        const f = summarize([fine, wrong], undefined, [fine, wrong, deep]);
+
+        it('lists them in their own section, not as permissive', () => {
+            expect(hasIssue(wrong)).toBe(true);
+            expect(hasIssue({ ...wrong, approved: true })).toBe(true);
+            expect(f.permissive.map((e) => e.name)).toEqual(['react']);
+            expect(f.conflicts.map((e) => e.name)).toEqual(['browser-sync-client', 'deep-wrong']);
+            expect(issueCount(f)).toBe(2);
+        });
+
+        it('shows where each license came from', () => {
+            expect(renderMarkdown([wrong])).toContain('(ISC in package.json ≠ Apache-2.0 in LICENSE file)');
+            const md = renderSummaryMarkdown(f, 'installed-packages.md');
+            expect(md).toContain('### ⚠️ Licenses that disagree');
+            expect(md).toContain('| ISC in package.json ≠ Apache-2.0 in LICENSE file |');
+            const json = toJSON([wrong], f, '1.0.0');
+            expect(json.summary.conflicts).toBe(2);
+            expect(json.packages[0].licenseConflict).toEqual(conflict);
+        });
+    });
+
     describe('licenses the project policy approves', () => {
         const sdk = pkg({
             ecosystem: 'maven',

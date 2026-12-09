@@ -8,12 +8,20 @@ export enum Risk {
     unknown = 'unknown',
 }
 
+/** Where a license came from, e.g. { source: 'package.json', licenses: ['MIT'] }. */
+export type LicenseSource = { source: string; licenses: string[] };
+
 export type Package = {
     ecosystem: Ecosystem;
     name: string;
     version: string;
     /** SPDX ids/expressions where possible, otherwise the declared name. Empty if none found. */
     licenses: string[];
+    /**
+     * Set when the declared license and the package's own license files disagree.
+     * `licenses` then holds both until someone records the right one in .findllicenses.
+     */
+    licenseConflict?: LicenseSource[];
     description?: string;
     url?: string;
     purl?: string;

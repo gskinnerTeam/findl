@@ -70,4 +70,17 @@ npm/readline = BSD-3-Clause
         const { unused } = applyLicenseRules([pkg('gtween')], rules);
         expect(unused.map((r) => r.pattern)).toEqual(['old_package']);
     });
+
+    it('resolves a license conflict', () => {
+        const forge = {
+            ...pkg('node-forge', 'npm', ['ISC', 'Apache-2.0']),
+            licenseConflict: [
+                { source: 'package.json', licenses: ['ISC'] },
+                { source: 'LICENSE file', licenses: ['Apache-2.0'] },
+            ],
+        };
+        applyLicenseRules([forge], parseLicenseRules('node-forge = Apache-2.0').rules);
+        expect(forge.licenses).toEqual(['Apache-2.0']);
+        expect(forge.licenseConflict).toBeUndefined();
+    });
 });

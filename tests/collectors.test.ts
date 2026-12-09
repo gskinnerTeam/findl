@@ -8,7 +8,7 @@ import {
     parsePodfileLock,
     trunkSpecPath,
 } from '../src/collectors/cocoapods';
-import { enrichNpm, manifestLicenses, manifestUrl } from '../src/collectors/npm';
+import { crossCheck, enrichNpm, manifestLicenses, manifestUrl } from '../src/collectors/npm';
 import { enrichPub, licenseFromTags, reachable } from '../src/collectors/pub';
 import { enrichSwift, parseResolved } from '../src/collectors/swift';
 import { Options, Package } from '../src/types';
@@ -91,6 +91,52 @@ describe('npm', () => {
         expect(oldLeft).toMatchObject({ licenses: ['BSD-2-Clause'], direct: false });
         expect(right).toMatchObject({ licenses: ['ISC'], direct: false, url: 'https://www.npmjs.com/package/right' });
     });
+    it("checks the declared license against the package's LICENSE file", async () => {
+        const APACHE = 'Apache License\nVersion 2.0, January 2004'.replace('\n', ', ');
+        write('package.json', { name: 'my-app', dependencies: { agrees: '*', wrong: '*', silent: '*', pointer: '*' } });
+        write('node_modules/agrees/package.json', { name: 'agrees', version: '1.0.0', license: '(MIT OR Apache-2.0)' });
+        write('node_modules/agrees/LICENSE', MIT_TEXT);
+        write('node_modules/wrong/package.json', { name: 'wrong', version: '1.0.0', license: 'ISC' });
+        write('node_modules/wrong/LICENSE', APACHE);
+        write('node_modules/silent/package.json', { name: 'silent', version: '1.0.0' });
+        write('node_modules/silent/LICENSE', MIT_TEXT);
+        write('node_modules/pointer/package.json', { name: 'pointer', version: '1.0.0', license: 'SEE LICENSE IN LICENSE.md' });
+        write('node_modules/pointer/LICENSE.md', APACHE);
+
+        const result = await enrichNpm(
+            ['agrees', 'wrong', 'silent', 'pointer'].map((name) => pkg('npm', name, '1.0.0', 'package-lock.json')),
+            options(),
+        );
+        const [agrees, wrong, silent, pointer] = result;
+        expect(agrees.licenses).toEqual(['(MIT OR Apache-2.0)']);
+        expect(agrees.licenseConflict).toBeUndefined();
+        expect(wrong.licenses).toEqual(['ISC', 'Apache-2.0']);
+        expect(wrong.licenseConflict).toEqual([
+            { source: 'package.json', licenses: ['ISC'] },
+            { source: 'LICENSE file', licenses: ['Apache-2.0'] },
+        ]);
+        expect(silent).toMatchObject({ licenses: ['MIT'] });
+        expect(silent.licenseConflict).toBeUndefined();
+        expect(pointer).toMatchObject({ licenses: ['Apache-2.0'] });
+    });
+
+    it("doesn't compare against another version's LICENSE file", async () => {
+        write('package.json', { name: 'my-app', dependencies: { relicensed: '*' } });
+        write('node_modules/relicensed/package.json', { name: 'relicensed', version: '2.0.0', license: 'BUSL-1.1' });
+        write('node_modules/relicensed/LICENSE', 'Business Source License 1.1');
+
+        const [old] = await enrichNpm([pkg('npm', 'relicensed', '1.0.0', 'package-lock.json', ['MPL-2.0'])], options());
+        expect(old.licenses).toEqual(['MPL-2.0']);
+        expect(old.licenseConflict).toBeUndefined();
+    });
+
+    it('leaves a package alone when no license file was recognised', () => {
+        const p = pkg('npm', 'x', '1.0.0', 'package-lock.json', ['MIT']);
+        crossCheck(p, [], 'LICENSE file');
+        expect(p).toMatchObject({ licenses: ['MIT'] });
+        expect(p.licenseConflict).toBeUndefined();
+    });
+
     it('includes the dependencies of local modules (./modules/*) but not the modules themselves', async () => {
         write('package.json', { name: 'my-app', dependencies: { 'rn-some-native-module': 'file:./modules/rn-some-native-module' } });
         write('modules/rn-some-native-module/package.json', {

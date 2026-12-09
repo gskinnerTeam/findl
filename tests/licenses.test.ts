@@ -5,8 +5,10 @@ import { describe, expect, it } from 'vitest';
 import {
     classifyLicenseText,
     isSpdxId,
+    licensesAgree,
     normalizeLicense,
     readLicenseFile,
+    readLicenseFiles,
 } from '../src/licenses';
 
 describe('normalizeLicense', () => {
@@ -93,6 +95,37 @@ describe('classifyLicenseText', () => {
     it('returns undefined for unknown text', () => {
         expect(classifyLicenseText('All rights reserved.')).toBeUndefined();
     });
+
+    it.each([
+        ['MIT-0', 'Permission is hereby granted, free of charge, to any person obtaining a copy of this software, to deal in the Software without restriction, and to permit persons to whom the Software is furnished to do so.\n\nTHE SOFTWARE IS PROVIDED "AS IS"'],
+        ['MIT', `# The MIT License\n\n> Permission is hereby granted, free of charge, to any person obtaining a copy\n> of this software`],
+        ['BSD-3-Clause', `${BSD2}\n    * The names of any contributors may not be used to endorse or promote products`],
+        ['GPL-2.0-only', 'You may use it under the GNU General Public License (GPL) Version 2.'],
+        ['GPL-3.0-only', 'under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License'],
+    ])('detects %s wording variants', (expected, text) => {
+        expect(classifyLicenseText(text)).toBe(expected);
+    });
+
+    it('picks the license that comes first in a combined file', () => {
+        expect(classifyLicenseText(`This software is dual-licensed under the ISC and MIT licenses.\n\n${ISC}\n\n${MIT}`)).toBe('ISC');
+        expect(classifyLicenseText(`Vite is released under the MIT license:\n\n${MIT}\n\n## Bundled\n\nApache License, Version 2.0`)).toBe('MIT');
+        expect(classifyLicenseText('PYTHON SOFTWARE FOUNDATION LICENSE VERSION 2\n\nthe GNU General Public License')).toBe('Python-2.0');
+    });
+});
+
+describe('licensesAgree', () => {
+    it.each([
+        [['MIT'], ['MIT'], true],
+        [['(MIT OR Apache-2.0)'], ['Apache-2.0'], true],
+        [['GPL-3.0-or-later'], ['GPL-3.0-only'], true],
+        [['BSD'], ['BSD-2-Clause'], true],
+        [['Python-2.0'], ['GPL-2.0-only', 'Python-2.0'], true],
+        [['ISC'], ['Apache-2.0'], false],
+        [['MIT'], ['MIT-0'], false],
+        [['GPL-2.0-only'], ['GPL-3.0-only'], false],
+    ])('%j vs %j → %s', (declared, found, expected) => {
+        expect(licensesAgree(declared, found)).toBe(expected);
+    });
 });
 
 describe('readLicenseFile', () => {
@@ -106,5 +139,14 @@ describe('readLicenseFile', () => {
 
     it('returns undefined for missing folders', () => {
         expect(readLicenseFile('/definitely/not/here')).toBeUndefined();
+    });
+
+    it('reads every license file of a dual-licensed package', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'findl-test-'));
+        fs.writeFileSync(path.join(dir, 'LICENSE-MIT'), MIT);
+        fs.writeFileSync(path.join(dir, 'LICENSE-APACHE'), 'Apache License, Version 2.0');
+        fs.writeFileSync(path.join(dir, 'LICENSE'), MIT);
+        expect(readLicenseFiles(dir)).toEqual(['MIT', 'Apache-2.0']);
+        fs.rmSync(dir, { recursive: true });
     });
 });

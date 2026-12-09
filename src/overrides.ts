@@ -54,6 +54,8 @@ export const applyLicenseRules = (pkgs: Package[], rules: LicenseRule[]) => {
         if (rule) {
             used.add(rule);
             pkg.licenses = [rule.license];
+            // You've said which license applies.
+            delete pkg.licenseConflict;
             changed.push(pkg);
         }
     }

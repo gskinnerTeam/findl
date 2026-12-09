@@ -89,6 +89,7 @@ const NAME_ALIASES: Record<string, string> = {
     asl2: 'Apache-2.0',
     'asl2.0': 'Apache-2.0',
     mit: 'MIT',
+    mitx11: 'MIT',
     expat: 'MIT',
     isc: 'ISC',
     zlib: 'Zlib',
@@ -193,106 +194,121 @@ export const normalizeLicense = (raw: string | undefined | null): string => {
 export const isSpdxId = (value: string) =>
     SPDX_LOOKUP.get(value.toLowerCase()) === value;
 
+// Each rule's id function gets the text from where its pattern matched, so a
+// license is told apart from the ones that follow it in a combined file.
+const TEXT_WINDOW = 1200;
+
+const TEXT_RULES: [pattern: RegExp, id: (text: string) => string | undefined][] = [
+    [/apache license,? version 2\.0/, () => 'Apache-2.0'],
+    [/mozilla public license,? (version |v\.? ?)?2\.0/, () => 'MPL-2.0'],
+    [/gnu affero general public license/, () => 'AGPL-3.0-only'],
+    [/gnu lesser general public license/, (t) => (t.slice(0, 400).includes('version 2.1') ? 'LGPL-2.1-only' : 'LGPL-3.0-only')],
+    [/gnu general public license/, (t) => (/version 2(?!\.\d|\d)/.test(t.slice(0, 400)) ? 'GPL-2.0-only' : 'GPL-3.0-only')],
+    [/eclipse public license/, (t) => (t.slice(0, 400).includes('2.0') ? 'EPL-2.0' : 'EPL-1.0')],
+    [/boost software license/, () => 'BSL-1.0'],
+    [/python software foundation license/, () => 'Python-2.0'],
+    [/sil open font license/, () => 'OFL-1.1'],
+    [/this is free and unencumbered software released into the public domain/, () => 'Unlicense'],
+    [
+        /permission is hereby granted, free of charge, to any person obtaining a copy/,
+        // MIT-0 ends the grant at "furnished to do so." instead of "…subject to the following conditions".
+        (t) => (/furnished to do so\.(?! ?subject)/.test(t.slice(0, 600)) ? 'MIT-0' : 'MIT'),
+    ],
+    [
+        /permission to use, copy, modify, and\/?or distribute this software for any purpose with or without fee is hereby granted/,
+        (t) => (t.slice(0, 300).includes('provided that the above copyright notice') ? 'ISC' : '0BSD'),
+    ],
+    [
+        /redistribution and use in source and binary forms/,
+        (t) =>
+            t.includes('all advertising materials')
+                ? 'BSD-4-Clause'
+                : // The third clause: no use of the authors' names to endorse or promote.
+                  /endorse or promote|neither the name|names of (its|the) contributors|name of the copyright holder/.test(t)
+                  ? 'BSD-3-Clause'
+                  : 'BSD-2-Clause',
+    ],
+    [
+        /provided 'as-is', without any express or implied warranty/,
+        (t) => (t.includes('altered source versions must be plainly marked') ? 'Zlib' : undefined),
+    ],
+    [/cc0 1\.0 universal/, () => 'CC0-1.0'],
+];
+
 /**
- * Best-effort identification of common license texts. Returns undefined when
- * the text doesn't clearly match.
+ * Best-effort identification of common license texts. A file can hold several
+ * (a dual license, or notices for bundled code): the one that comes first wins.
+ * Returns undefined when the text doesn't clearly match.
  */
 export const classifyLicenseText = (text: string): string | undefined => {
-    const t = text.replace(/\s+/g, ' ').toLowerCase();
-
-    if (/apache license,? version 2\.0/.test(t)) {
-        return 'Apache-2.0';
-    }
-    if (/mozilla public license,? (version |v\.? ?)?2\.0/.test(t)) {
-        return 'MPL-2.0';
-    }
-    if (t.includes('gnu affero general public license')) {
-        return 'AGPL-3.0-only';
-    }
-    if (t.includes('gnu lesser general public license')) {
-        return t.includes('version 2.1') ? 'LGPL-2.1-only' : 'LGPL-3.0-only';
-    }
-    if (t.includes('gnu general public license')) {
-        return t.includes('version 2,') || t.includes('version 2 ')
-            ? 'GPL-2.0-only'
-            : 'GPL-3.0-only';
-    }
-    if (t.includes('eclipse public license')) {
-        return t.includes('2.0') ? 'EPL-2.0' : 'EPL-1.0';
-    }
-    if (t.includes('boost software license')) {
-        return 'BSL-1.0';
-    }
-    if (
-        t.includes(
-            'this is free and unencumbered software released into the public domain',
-        )
-    ) {
-        return 'Unlicense';
-    }
-    if (
-        t.includes(
-            'permission is hereby granted, free of charge, to any person obtaining a copy',
-        )
-    ) {
-        return 'MIT';
-    }
-    if (
-        /permission to use, copy, modify, and\/?or distribute this software for any purpose with or without fee is hereby granted/.test(
-            t,
-        )
-    ) {
-        return t.includes('provided that the above copyright notice')
-            ? 'ISC'
-            : '0BSD';
-    }
-    if (t.includes('redistribution and use in source and binary forms')) {
-        if (t.includes('all advertising materials')) {
-            return 'BSD-4-Clause';
+    const t = text
+        // Markdown quotes and comment markers at the start of a line would split phrases.
+        .replace(/^[ \t]*(?:[>#*;]|\/\/)+/gm, '')
+        .replace(/\s+/g, ' ')
+        .toLowerCase();
+    let best: { index: number; id: string } | undefined;
+    for (const [pattern, toId] of TEXT_RULES) {
+        const match = pattern.exec(t);
+        if (!match || (best && match.index >= best.index)) {
+            continue;
         }
-        return /neither the name|names of (its|the) contributors|name of the copyright holder/.test(
-            t,
-        )
-            ? 'BSD-3-Clause'
-            : 'BSD-2-Clause';
+        const id = toId(t.slice(match.index, match.index + TEXT_WINDOW));
+        if (id) {
+            best = { index: match.index, id };
+        }
     }
-    if (
-        t.includes("provided 'as-is', without any express or implied warranty") &&
-        t.includes('altered source versions must be plainly marked')
-    ) {
-        return 'Zlib';
-    }
-    if (t.includes('cc0 1.0 universal')) {
-        return 'CC0-1.0';
-    }
-    return undefined;
+    return best?.id;
 };
 
 const LICENSE_FILE = /^(licen[sc]e|copying)([-_.].*)?$/i;
 
-/** Finds and classifies a LICENSE/COPYING file in `dir`. */
-export const readLicenseFile = (dir: string): string | undefined => {
+export const isLicenseFile = (name: string) => LICENSE_FILE.test(name);
+
+/** Classifies every LICENSE/COPYING file in `dir` (shortest name first), e.g. LICENSE-MIT and LICENSE-APACHE. */
+export const readLicenseFiles = (dir: string): string[] => {
     let entries: string[];
     try {
         entries = fs.readdirSync(dir);
     } catch {
-        return undefined;
+        return [];
     }
-    const files = entries
-        .filter((f) => LICENSE_FILE.test(f))
-        .sort((a, b) => a.length - b.length);
-    for (const file of files) {
+    const found: string[] = [];
+    for (const file of entries.filter(isLicenseFile).sort((a, b) => a.length - b.length)) {
         try {
-            const text = fs
-                .readFileSync(path.join(dir, file), 'utf8')
-                .slice(0, 50_000);
-            const license = classifyLicenseText(text);
-            if (license) {
-                return license;
+            const license = classifyLicenseText(fs.readFileSync(path.join(dir, file), 'utf8').slice(0, 50_000));
+            if (license && !found.includes(license)) {
+                found.push(license);
             }
         } catch {
             // Unreadable or a directory; try the next one.
         }
     }
-    return undefined;
+    return found;
 };
+
+/** Finds and classifies a LICENSE/COPYING file in `dir`. */
+export const readLicenseFile = (dir: string): string | undefined => readLicenseFiles(dir)[0];
+
+/** The ids in a license expression: "(MIT OR Apache-2.0)" → ['MIT', 'Apache-2.0']. */
+export const licenseIds = (expression: string) =>
+    expression
+        .split(/\s+(?:OR|AND|WITH)\s+|[()]/)
+        .map((id) => id.trim())
+        .filter((id) => id !== '');
+
+const licenseFamily = (id: string) => id.toLowerCase().replace(/(-only|-or-later|\+)$/, '');
+
+/** GPL-3.0-only and GPL-3.0-or-later count as the same; so do a bare "BSD" and any BSD-n-Clause. */
+const sameLicense = (a: string, b: string) => {
+    const [x, y] = [licenseFamily(a), licenseFamily(b)];
+    return x === y || (x === 'bsd' && y.startsWith('bsd-')) || (y === 'bsd' && x.startsWith('bsd-'));
+};
+
+/** Whether a license found in the package's files is one it declares. */
+export const licensesAgree = (declared: string[], found: string[]) => {
+    const ids = declared.flatMap(licenseIds);
+    return found.some((f) => ids.some((d) => sameLicense(d, f)));
+};
+
+/** npm's way of saying "the license is in this file": `SEE LICENSE IN LICENSE.md`. */
+export const pointsToFile = (license: string) => /^see licen[cs]e in\b/i.test(license);

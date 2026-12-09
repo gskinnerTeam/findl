@@ -28,7 +28,7 @@ The report is written to `installed-packages.md`, with one entry per package: na
 
 | Ecosystem                  | Source                                                    | Where licenses come from                                             |
 | -------------------------- | --------------------------------------------------------- | -------------------------------------------------------------------- |
-| npm, yarn, pnpm            | lockfiles                                                 | the lockfile, then `node_modules`, then the npm registry             |
+| npm, yarn, pnpm            | lockfiles                                                 | the lockfile, then `node_modules`, then the npm registry, checked against LICENSE files (see below) |
 | Dart / Flutter             | `pubspec.lock`                                            | the local pub cache, then pub.dev                                    |
 | iOS: CocoaPods             | `Podfile.lock`                                            | podspecs (local, then the CocoaPods CDN), then `Pods/<name>/LICENSE` |
 | iOS: Swift Package Manager | `Package.resolved`                                        | package checkouts (`.build`, Xcode DerivedData), then GitHub         |
@@ -38,9 +38,20 @@ syft also reports anything else it recognises (Gradle lockfiles, `pom.xml`, Go, 
 
 Native code that belongs to an npm or pub package isn't listed twice. Pods from `node_modules` or Flutter's `.symlinks`, Gradle project modules and Expo's bundled Maven artifacts are covered by the package that ships them. Local `:path` pods are treated as your own code.
 
+### When the declared license and the LICENSE file disagree
+
+The `license` field in `package.json` is typed in by hand, and sometimes it's wrong: a package declares ISC but ships the Apache-2.0 text. The LICENSE file that ships in the package is what you actually receive, so findl compares the two:
+
+- With `node_modules` installed, findl reads the LICENSE/COPYING files of the exact version you have.
+- Without it, findl reads the LICENSE files in the package's GitHub repo at the commit the version was published from (the registry's `gitHead`), only when `GITHUB_TOKEN` is set. Packages published without a `gitHead`, or whose repo doesn't have that commit, aren't checked this way.
+
+A package with no `license` field (or `SEE LICENSE IN …`) gets the license from its file. When both exist and name different licenses, findl doesn't pick one: the package is listed under "⚠️ Licenses that disagree", e.g. `ISC in package.json ≠ Apache-2.0 in LICENSE file`, and both licenses count for risk and `--check` until you record the right one in [`.findllicenses`](#setting-licenses-yourself).
+
+Differences that mean the same thing don't count: `GPL-3.0-only` and `GPL-3.0-or-later`, a bare `BSD` and `BSD-3-Clause`, or a dual-license file where the declared license is one of the options.
+
 ### Run with a GITHUB_TOKEN
 
-Swift packages and git-hosted Dart packages fall back to the GitHub API, which allows 60 requests an hour without a token:
+Swift packages and git-hosted Dart packages fall back to the GitHub API, which allows 60 requests an hour without a token. npm packages are only checked against GitHub with a token:
 
 `GITHUB_TOKEN=your_token_from_here_https://github.com/settings/tokens findl`
 
@@ -136,6 +147,7 @@ After writing the report, findl groups packages by grant's risk category:
 - ⚠️ weak copyleft (MPL, LGPL, EPL…)
 - ‼️ strong copyleft (GPL, AGPL…)
 - ❓ licenses to review by hand (non-standard, proprietary or commercial, e.g. Google's Android SDK / ML Kit terms)
+- ⚠️ licenses that disagree (the declared license and the LICENSE file name different ones)
 - packages with no license found
 
 ## Transitive dependencies

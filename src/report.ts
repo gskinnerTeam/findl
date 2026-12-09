@@ -1,5 +1,5 @@
 import colors from 'colors/safe';
-import { Package, Risk } from './types';
+import { LicenseSource, Package, Risk } from './types';
 import { unique } from './util';
 
 const TITLES: Record<string, string> = {
@@ -28,6 +28,8 @@ export type Entry = {
     name: string;
     versions: string[];
     licenses: string[];
+    /** Where the licenses came from, when the sources disagree. */
+    licenseConflict?: LicenseSource[];
     description?: string;
     url?: string;
     via: string[];
@@ -45,6 +47,7 @@ export const toEntries = (pkgs: Package[]): Entry[] => {
         if (entry) {
             entry.versions = unique([...entry.versions, pkg.version]);
             entry.licenses = unique([...entry.licenses, ...pkg.licenses]);
+            entry.licenseConflict ??= pkg.licenseConflict;
             entry.description ??= pkg.description;
             entry.url ??= pkg.url;
             entry.via = unique([...entry.via, ...(pkg.via ?? [])]);
@@ -59,6 +62,7 @@ export const toEntries = (pkgs: Package[]): Entry[] => {
                 name: pkg.name,
                 versions: [pkg.version],
                 licenses: [...pkg.licenses],
+                licenseConflict: pkg.licenseConflict,
                 description: pkg.description,
                 url: pkg.url,
                 via: [...(pkg.via ?? [])],
@@ -70,11 +74,18 @@ export const toEntries = (pkgs: Package[]): Entry[] => {
     return [...entries.values()].sort(byName);
 };
 
-const licenseLabel = (licenses: string[]) => {
-    if (licenses.length === 0) {
+/** "MIT in package.json ≠ Apache-2.0 in LICENSE file" */
+const conflictText = (sources: LicenseSource[]) =>
+    sources.map((s) => `${s.licenses.join(', ')} in ${s.source}`).join(' ≠ ');
+
+const licenseText = (e: Pick<Entry, 'licenses' | 'licenseConflict'>) =>
+    e.licenseConflict ? conflictText(e.licenseConflict) : e.licenses.join(', ');
+
+const licenseLabel = (e: Pick<Entry, 'licenses' | 'licenseConflict'>) => {
+    if (e.licenses.length === 0) {
         return '(no license found)';
     }
-    const label = licenses.join(', ');
+    const label = licenseText(e);
     return label.startsWith('(') && label.endsWith(')') ? label : `(${label})`;
 };
 
@@ -98,7 +109,7 @@ const renderEntry = (e: Entry) => {
     const details = [e.description?.trim(), via && `  * *${via}*`].filter((l) => l).join('  \n');
     // A blank line ends the via bullet, or the link would render inside it.
     const body = [details, link(e.url)].filter((l) => l).join(via ? '\n\n' : '  \n');
-    return `##### **${e.name} ${e.versions.filter((v) => v).join(', ')} ${licenseLabel(e.licenses)}**  \n\n${body}`;
+    return `##### **${e.name} ${e.versions.filter((v) => v).join(', ')} ${licenseLabel(e)}**  \n\n${body}`;
 };
 
 export const renderMarkdown = (pkgs: Package[]): string => {
@@ -128,13 +139,19 @@ export type Findings = {
     weakCopyleft: Entry[];
     strongCopyleft: Entry[];
     review: Entry[];
+    /** The declared license and the package's license files disagree. */
+    conflicts: Entry[];
     missing: Entry[];
     /** Set when --check ran. */
     policy?: { name: string; denied: Entry[] };
 };
 
-/** Anything but a permissive license (copyleft, unrecognised or missing) that the project policy doesn't approve. */
-export const hasIssue = (pkg: Package) => !pkg.approved && (pkg.licenses.length === 0 || pkg.risk !== Risk.low);
+/**
+ * Anything but a permissive license (copyleft, unrecognised or missing) that the project policy doesn't approve,
+ * and any package whose license sources disagree: approving a license doesn't say which one applies.
+ */
+export const hasIssue = (pkg: Package) =>
+    !!pkg.licenseConflict || (!pkg.approved && (pkg.licenses.length === 0 || pkg.risk !== Risk.low));
 
 /**
  * `listed` is what the report shows; `all` adds the transitive packages that were
@@ -147,7 +164,11 @@ export const summarize = (
     approvedIn?: string,
 ): Findings => {
     const isListed = new Set(listed);
-    const pkgs = [...listed.filter((p) => !p.approved), ...all.filter((p) => !isListed.has(p) && hasIssue(p))];
+    const unlisted = all.filter((p) => !isListed.has(p) && hasIssue(p));
+    // A package whose sources disagree is listed once, under conflicts, until it's resolved.
+    const conflicted = [...listed, ...unlisted].filter((p) => p.licenseConflict);
+    const settled = (p: Package) => !p.licenseConflict;
+    const pkgs = [...listed.filter((p) => !p.approved), ...unlisted].filter(settled);
     const licensed = pkgs.filter((p) => p.licenses.length > 0);
     const at = (risk: Risk) => toEntries(licensed.filter((p) => p.risk === risk));
     const entries = toEntries(listed);
@@ -160,13 +181,14 @@ export const summarize = (
                 entries.filter((e) => e.ecosystem === eco).length,
             ]),
         ),
-        permissive: toEntries(listed.filter((p) => p.licenses.length > 0 && p.risk === Risk.low)),
-        approved: toEntries(listed.filter((p) => p.approved)),
+        permissive: toEntries(listed.filter((p) => settled(p) && p.licenses.length > 0 && p.risk === Risk.low)),
+        approved: toEntries(listed.filter((p) => settled(p) && p.approved)),
         approvedIn,
         weakCopyleft: at(Risk.medium),
         strongCopyleft: at(Risk.high),
         // Licensed, but grant couldn't categorise the license (or it wasn't assessed).
         review: toEntries(licensed.filter((p) => p.risk === Risk.unknown || p.risk === undefined)),
+        conflicts: toEntries(conflicted),
         missing: toEntries(pkgs.filter((p) => p.licenses.length === 0)),
         policy: policy && { name: policy.name, denied: toEntries(policy.denied) },
     };
@@ -174,12 +196,12 @@ export const summarize = (
 
 /** Packages someone should look at: everything but permissive licenses. */
 export const issueCount = (f: Findings) =>
-    f.weakCopyleft.length + f.strongCopyleft.length + f.review.length + f.missing.length;
+    f.weakCopyleft.length + f.strongCopyleft.length + f.review.length + f.conflicts.length + f.missing.length;
 
 /** Packages with an issue that aren't listed in the report. */
 const transitiveIssues = (f: Findings) =>
     unique(
-        [...f.weakCopyleft, ...f.strongCopyleft, ...f.review, ...f.missing, ...(f.policy?.denied ?? [])]
+        [...f.weakCopyleft, ...f.strongCopyleft, ...f.review, ...f.conflicts, ...f.missing, ...(f.policy?.denied ?? [])]
             .filter((e) => !e.direct)
             .map((e) => `${e.ecosystem}:${e.name}`),
     ).length;
@@ -219,6 +241,13 @@ const SECTIONS = [
         advice: 'Non-standard, proprietary or commercial licenses.',
     },
     {
+        key: 'conflicts',
+        icon: '⚠️',
+        title: 'Licenses that disagree',
+        advice:
+            "The package declares one license but its LICENSE file (or repo) says another. Check which applies and record it in `.findllicenses`; until then findl counts both.",
+    },
+    {
         key: 'missing',
         icon: '‼️',
         title: 'No license found',
@@ -252,7 +281,7 @@ export const printSummary = (f: Findings, outPath: string) => {
             .map((e) =>
                 section.key === 'missing'
                     ? `\t${e.name} ${e.versions.join(', ')} (${e.source})${e.url ? `\n\t\t${e.url}` : ''}${consolePath(e)}`
-                    : `\t${e.name} ${licenseLabel(e.licenses)}${consolePath(e)}`,
+                    : `\t${e.name} ${licenseLabel(e)}${consolePath(e)}`,
             )
             .join('\n');
         lines.push(color(`${section.icon}  ${section.title}: ${plural(entries.length)}. ${section.advice.replace(/`/g, '')}\n${list}`));
@@ -263,7 +292,7 @@ export const printSummary = (f: Findings, outPath: string) => {
                 ? colors.bold(
                       colors.red(
                           `✖  License policy (${f.policy.name}) failed for ${plural(f.policy.denied.length)}:\n${f.policy.denied
-                              .map((e) => `\t${e.name} ${e.versions.join(', ')} ${licenseLabel(e.licenses)}${consolePath(e)}`)
+                              .map((e) => `\t${e.name} ${e.versions.join(', ')} ${licenseLabel(e)}${consolePath(e)}`)
                               .join('\n')}`,
                       ),
                   )
@@ -287,7 +316,7 @@ const table = (entries: Entry[]) => {
         .map(
             (e) =>
                 `| ${e.url ? `[${cell(e.name)}](${e.url})` : cell(e.name)} | ${cell(e.versions.join(', '))} | ${cell(
-                    e.licenses.join(', ') || 'none',
+                    licenseText(e) || 'none',
                 )} | ${cell(ecosystemTitle(e.ecosystem))} | ${cell(pathLabel(e))} | \`${cell(e.source)}\` |`,
         );
     const more = entries.length > MAX_ROWS ? `\n\n…and ${entries.length - MAX_ROWS} more.` : '';
@@ -350,6 +379,7 @@ export const toJSON = (pkgs: Package[], f: Findings, version: string) => ({
         weakCopyleft: f.weakCopyleft.length,
         strongCopyleft: f.strongCopyleft.length,
         review: f.review.length,
+        conflicts: f.conflicts.length,
         missing: f.missing.length,
         policy: f.policy
             ? { name: f.policy.name, passed: f.policy.denied.length === 0, denied: f.policy.denied.map((e) => e.name) }
@@ -360,6 +390,7 @@ export const toJSON = (pkgs: Package[], f: Findings, version: string) => ({
         name: p.name,
         version: p.version,
         licenses: p.licenses,
+        licenseConflict: p.licenseConflict ?? null,
         risk: p.licenses.length === 0 ? 'missing' : (p.risk ?? Risk.unknown),
         direct: p.direct,
         approved: p.approved ?? false,
