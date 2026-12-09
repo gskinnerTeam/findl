@@ -46,6 +46,33 @@ describe('renderMarkdown', () => {
         ]);
     });
 
+    it('says which packages bring an entry in', () => {
+        const md = renderMarkdown([
+            pkg({
+                ecosystem: 'maven',
+                name: 'org.bouncycastle:bcutil-jdk15to18',
+                version: '1.81',
+                via: ['expo-updates'],
+                url: 'https://www.bouncycastle.org',
+            }),
+        ]);
+        expect(md).toBe(
+            '##### **org.bouncycastle:bcutil-jdk15to18 1.81 (MIT)**  \n\n' +
+                'Included via expo-updates  \n[https://www.bouncycastle.org](https://www.bouncycastle.org)\n',
+        );
+    });
+
+    it('merges and shortens long via lists', () => {
+        const entries = toEntries([
+            pkg({ ecosystem: 'maven', name: 'kotlin', via: ['f', 'b', 'a'] }),
+            pkg({ ecosystem: 'maven', name: 'kotlin', version: '2.0.0', via: ['c', 'd', 'e', 'a'] }),
+        ]);
+        expect(entries[0].via.sort()).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
+        expect(renderMarkdown([pkg({ via: ['f', 'b', 'a', 'c', 'd', 'e'] })])).toContain(
+            'Included via a, b, c, d, e and 1 more',
+        );
+    });
+
     it('merges versions of the same package', () => {
         const [entry] = toEntries([pkg({ version: '1.0.0' }), pkg({ version: '2.0.0', licenses: ['ISC'] })]);
         expect(entry.versions).toEqual(['1.0.0', '2.0.0']);
@@ -98,6 +125,7 @@ describe('summary', () => {
         const json = toJSON(pkgs, summarize(pkgs), '1.0.0');
         expect(json.summary).toMatchObject({ total: 4, missing: 1, review: 1, policy: null });
         expect(json.packages.map((p) => p.risk)).toEqual(['low', 'medium', 'unknown', 'missing']);
+        expect(json.packages.every((p) => Array.isArray(p.via))).toBe(true);
     });
 });
 

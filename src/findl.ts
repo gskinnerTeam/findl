@@ -83,6 +83,9 @@ const dedupe = (pkgs: Package[]) => {
         const existing = seen.get(id);
         if (existing) {
             existing.direct ||= pkg.direct;
+            if (pkg.via) {
+                existing.via = [...new Set([...(existing.via ?? []), ...pkg.via])];
+            }
         } else {
             seen.set(id, pkg);
         }

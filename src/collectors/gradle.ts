@@ -18,6 +18,8 @@ export type Coordinate = {
     artifact: string;
     version: string;
     direct: boolean;
+    /** Gradle modules (e.g. a React Native library) that declare it. Empty when the app declares it itself. */
+    via: string[];
 };
 
 const TREE_LINE = /^([| ]*)[+\\]--- (.+)$/;
@@ -29,8 +31,10 @@ const TREE_LINE = /^([| ]*)[+\\]--- (.+)$/;
  */
 export const parseDependencyTree = (output: string) => {
     const coordinates = new Map<string, Coordinate>();
+    const declarers = new Map<string, { app: boolean; modules: Set<string> }>();
     const projects = new Set<string>();
     const kinds: ('project' | 'module')[] = [];
+    const names: string[] = [];
 
     for (const line of output.split(/\r?\n/)) {
         const match = line.match(TREE_LINE);
@@ -44,7 +48,8 @@ export const parseDependencyTree = (output: string) => {
 
         if (content.startsWith('project ')) {
             kinds[depth] = 'project';
-            projects.add(content.slice('project '.length).split(' ')[0]);
+            names[depth] = content.slice('project '.length).split(' ')[0];
+            projects.add(names[depth]);
             continue;
         }
         kinds[depth] = 'module';
@@ -66,8 +71,21 @@ export const parseDependencyTree = (output: string) => {
         if (existing) {
             existing.direct ||= direct;
         } else {
-            coordinates.set(id, { group, artifact, version: finalVersion, direct });
+            coordinates.set(id, { group, artifact, version: finalVersion, direct, via: [] });
+            declarers.set(id, { app: false, modules: new Set() });
         }
+        if (direct) {
+            const declarer = declarers.get(id) as { app: boolean; modules: Set<string> };
+            if (depth === 0) {
+                declarer.app = true;
+            } else {
+                declarer.modules.add(names[depth - 1].replace(/^:/, ''));
+            }
+        }
+    }
+    for (const [id, c] of coordinates) {
+        const { app, modules } = declarers.get(id) as { app: boolean; modules: Set<string> };
+        c.via = app ? [] : [...modules];
     }
     return { coordinates: [...coordinates.values()], projects: [...projects] };
 };
@@ -242,6 +260,19 @@ export const npmMavenRepos = (dirs: string[]) => {
         )?.npmName;
 };
 
+/**
+ * React Native and Expo name a scoped package's Gradle module without the @ and
+ * with _ for / (`@sentry/react-native` → `sentry_react-native`). Maps it back to
+ * the npm name when that package is installed.
+ */
+export const npmNameForModule = (module: string, dirs: string[]) => {
+    const scoped = module.includes('_') ? `@${module.replace('_', '/')}` : undefined;
+    const installed =
+        scoped &&
+        unique(dirs).some((d) => fs.existsSync(path.join(d, 'node_modules', ...scoped.split('/'), 'package.json')));
+    return installed ? scoped : module;
+};
+
 const safeReaddir = (dir: string) => {
     try {
         return fs.readdirSync(dir);
@@ -282,7 +313,8 @@ export const collectGradle = async (options: Options): Promise<Package[]> => {
 
         const { coordinates, projects } = parseDependencyTree(result.stdout);
         log.debug(`Gradle modules (covered by their npm/pub packages): ${projects.join(', ')}`);
-        const npmBacked = npmMavenRepos([options.cwd, path.dirname(root)]);
+        const npmDirs = [options.cwd, path.dirname(root)];
+        const npmBacked = npmMavenRepos(npmDirs);
         for (const c of coordinates) {
             const npmName = npmBacked(c);
             if (npmName) {
@@ -291,9 +323,11 @@ export const collectGradle = async (options: Options): Promise<Package[]> => {
             }
             const name = `${c.group}:${c.artifact}`;
             const id = `${name}@${c.version}`;
+            const via = c.via.map((m) => npmNameForModule(m, npmDirs));
             const existing = packages.get(id);
             if (existing) {
                 existing.direct ||= c.direct;
+                existing.via = unique([...(existing.via ?? []), ...via]);
                 continue;
             }
             packages.set(id, {
@@ -303,6 +337,7 @@ export const collectGradle = async (options: Options): Promise<Package[]> => {
                 licenses: [],
                 purl: `pkg:maven/${c.group}/${c.artifact}@${c.version}`,
                 direct: c.direct,
+                via,
                 source: `${relRoot}/app (${CONFIGURATION})`,
             });
         }

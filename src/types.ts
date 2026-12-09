@@ -19,6 +19,8 @@ export type Package = {
     purl?: string;
     /** The project depends on this directly (as opposed to transitively). */
     direct: boolean;
+    /** Packages that bring this one in, e.g. the React Native library whose Android module declares it. */
+    via?: string[];
     /** File the package was found in, relative to cwd. */
     source: string;
     risk?: Risk;

@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { describe, expect, it } from 'vitest';
-import { findGradleApps, npmMavenRepos, parseDependencyTree, parsePom } from '../src/collectors/gradle';
+import { findGradleApps, npmMavenRepos, npmNameForModule, parseDependencyTree, parsePom } from '../src/collectors/gradle';
 
 const tree = fs.readFileSync(path.join(__dirname, 'fixtures', 'gradle-dependencies.txt'), 'utf8');
 
@@ -34,6 +34,15 @@ describe('parseDependencyTree', () => {
         expect(find('androidx.core:core-ktx')?.direct).toBe(true);
         expect(find('org.jetbrains:annotations')?.direct).toBe(false);
         expect(find('androidx.appcompat:appcompat')?.direct).toBe(false);
+    });
+
+    it('records which module declares each dependency', () => {
+        expect(find('com.facebook.react:react-android')?.via).toEqual(['react-native-async-storage_async-storage']);
+        expect(find('androidx.core:core-ktx')?.via).toEqual(['expo-modules-core']);
+        // Declared by the app itself, or only pulled in transitively.
+        expect(find('org.jetbrains.kotlin:kotlin-stdlib')?.via).toEqual([]);
+        expect(find('com.facebook.fresco:fresco')?.via).toEqual([]);
+        expect(find('androidx.appcompat:appcompat')?.via).toEqual([]);
     });
 
     it('lists project modules', () => {
@@ -105,6 +114,21 @@ describe('findGradleApps', () => {
         expect(findGradleApps(root).sort()).toEqual(
             [path.join(root, 'android'), path.join(root, 'apps', 'scorer', 'android')].sort(),
         );
+        fs.rmSync(root, { recursive: true });
+    });
+});
+
+describe('npmNameForModule', () => {
+    it('maps scoped Gradle module names back to npm names', () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'findl-module-names-'));
+        const pkgDir = path.join(root, 'node_modules', '@sentry', 'react-native');
+        fs.mkdirSync(pkgDir, { recursive: true });
+        fs.writeFileSync(path.join(pkgDir, 'package.json'), '{}');
+
+        expect(npmNameForModule('sentry_react-native', [root])).toBe('@sentry/react-native');
+        expect(npmNameForModule('expo-updates', [root])).toBe('expo-updates');
+        // Not installed under a scope: keep the Gradle name.
+        expect(npmNameForModule('some_module', [root])).toBe('some_module');
         fs.rmSync(root, { recursive: true });
     });
 });

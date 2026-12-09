@@ -30,6 +30,7 @@ export type Entry = {
     licenses: string[];
     description?: string;
     url?: string;
+    via: string[];
 };
 
 /** One entry per ecosystem + name, merging versions (lists can hold several copies of a package). */
@@ -43,6 +44,7 @@ export const toEntries = (pkgs: Package[]): Entry[] => {
             entry.licenses = unique([...entry.licenses, ...pkg.licenses]);
             entry.description ??= pkg.description;
             entry.url ??= pkg.url;
+            entry.via = unique([...entry.via, ...(pkg.via ?? [])]);
         } else {
             entries.set(id, {
                 ecosystem: pkg.ecosystem,
@@ -52,6 +54,7 @@ export const toEntries = (pkgs: Package[]): Entry[] => {
                 licenses: [...pkg.licenses],
                 description: pkg.description,
                 url: pkg.url,
+                via: [...(pkg.via ?? [])],
             });
         }
     }
@@ -70,9 +73,21 @@ const link = (url: string | undefined) => (url && /^https?:\/\//.test(url) ? `[$
 
 // Two trailing spaces keep the line breaks in GitHub's markdown preview.
 // Details: https://stackoverflow.com/a/51125093
+const MAX_VIA = 5;
+
+const viaLabel = (via: string[]) => {
+    if (via.length === 0) {
+        return undefined;
+    }
+    const sorted = [...via].sort((a, b) => a.localeCompare(b));
+    const shown = sorted.slice(0, MAX_VIA).join(', ');
+    return `Included via ${shown}${sorted.length > MAX_VIA ? ` and ${sorted.length - MAX_VIA} more` : ''}`;
+};
+
 const renderEntry = (e: Entry) =>
     `##### **${e.name} ${e.versions.filter((v) => v).join(', ')} ${licenseLabel(e.licenses)}**  \n\n${[
         e.description?.trim(),
+        viaLabel(e.via),
         link(e.url),
     ]
         .filter((l) => l)
@@ -281,6 +296,7 @@ export const toJSON = (pkgs: Package[], f: Findings, version: string) => ({
         licenses: p.licenses,
         risk: p.licenses.length === 0 ? 'missing' : (p.risk ?? Risk.unknown),
         direct: p.direct,
+        via: p.via ?? [],
         description: p.description ?? null,
         url: p.url ?? null,
         source: p.source,
