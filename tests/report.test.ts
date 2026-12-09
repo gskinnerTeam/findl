@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { combineRisks, toCycloneDX, toRisk } from '../src/grant';
-import { issueCount, pathLabel, renderMarkdown, renderSummaryMarkdown, summarize, toEntries, toJSON } from '../src/report';
+import { hasIssue, issueCount, pathLabel, renderMarkdown, renderSummaryMarkdown, summarize, toEntries, toJSON } from '../src/report';
 import { assetName, platformKey, TOOLS } from '../src/tools';
 import { Package, Risk } from '../src/types';
 import { cleanRepoUrl, mapLimit } from '../src/util';
@@ -132,6 +132,37 @@ describe('summary', () => {
         expect(json.packages.map((p) => p.risk)).toEqual(['low', 'medium', 'unknown', 'missing']);
         expect(json.packages.every((p) => Array.isArray(p.via))).toBe(true);
         expect(json.packages.every((p) => p.path === null)).toBe(true);
+    });
+
+    describe('licenses the project policy approves', () => {
+        const sdk = pkg({
+            ecosystem: 'maven',
+            name: 'com.android.installreferrer:installreferrer',
+            licenses: ['Android Software Development Kit License'],
+            risk: Risk.unknown,
+            approved: true,
+        });
+        const transitiveSdk = pkg({ ...sdk, name: 'com.android.other', direct: false, path: ['x', 'com.android.other'] });
+        const mlkit = pkg({ ecosystem: 'maven', name: 'com.google.mlkit:common', licenses: ['ML Kit Terms of Service'], risk: Risk.unknown });
+        const f = summarize([sdk, mlkit], undefined, [sdk, mlkit, transitiveSdk], '.grant.yaml');
+
+        it('counts them as approved instead of flagging them', () => {
+            expect(hasIssue(sdk)).toBe(false);
+            expect(f.approved.map((e) => e.name)).toEqual(['com.android.installreferrer:installreferrer']);
+            expect(f.review.map((e) => e.name)).toEqual(['com.google.mlkit:common']);
+            expect(issueCount(f)).toBe(1);
+        });
+
+        it('says where they were approved', () => {
+            const md = renderSummaryMarkdown(f, 'installed-packages.md');
+            expect(md).toContain('| ✅ Approved in `.grant.yaml` | 1 |');
+            expect(md).not.toContain('installreferrer');
+            expect(toJSON([sdk], f, '1.0.0').summary.approved).toBe(1);
+        });
+
+        it('still lists them in the report', () => {
+            expect(renderMarkdown([sdk])).toContain('com.android.installreferrer:installreferrer');
+        });
     });
 
     describe('transitive dependencies', () => {

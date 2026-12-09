@@ -121,6 +121,10 @@ export type Findings = {
     checked: number;
     byEcosystem: Record<string, number>;
     permissive: Entry[];
+    /** Listed packages whose non-permissive license the project policy allows. */
+    approved: Entry[];
+    /** The project policy file that approved them. */
+    approvedIn?: string;
     weakCopyleft: Entry[];
     strongCopyleft: Entry[];
     review: Entry[];
@@ -129,8 +133,8 @@ export type Findings = {
     policy?: { name: string; denied: Entry[] };
 };
 
-/** Anything but a permissive license: copyleft, unrecognised or missing. */
-export const hasIssue = (pkg: Package) => pkg.licenses.length === 0 || pkg.risk !== Risk.low;
+/** Anything but a permissive license (copyleft, unrecognised or missing) that the project policy doesn't approve. */
+export const hasIssue = (pkg: Package) => !pkg.approved && (pkg.licenses.length === 0 || pkg.risk !== Risk.low);
 
 /**
  * `listed` is what the report shows; `all` adds the transitive packages that were
@@ -140,9 +144,10 @@ export const summarize = (
     listed: Package[],
     policy?: { name: string; denied: Package[] },
     all: Package[] = listed,
+    approvedIn?: string,
 ): Findings => {
     const isListed = new Set(listed);
-    const pkgs = [...listed, ...all.filter((p) => !isListed.has(p) && hasIssue(p))];
+    const pkgs = [...listed.filter((p) => !p.approved), ...all.filter((p) => !isListed.has(p) && hasIssue(p))];
     const licensed = pkgs.filter((p) => p.licenses.length > 0);
     const at = (risk: Risk) => toEntries(licensed.filter((p) => p.risk === risk));
     const entries = toEntries(listed);
@@ -156,6 +161,8 @@ export const summarize = (
             ]),
         ),
         permissive: toEntries(listed.filter((p) => p.licenses.length > 0 && p.risk === Risk.low)),
+        approved: toEntries(listed.filter((p) => p.approved)),
+        approvedIn,
         weakCopyleft: at(Risk.medium),
         strongCopyleft: at(Risk.high),
         // Licensed, but grant couldn't categorise the license (or it wasn't assessed).
@@ -232,7 +239,9 @@ export const printSummary = (f: Findings, outPath: string) => {
     if (f.permissive.length > 0) {
         lines.push(colors.green(`✅  Permissive licenses: ${plural(f.permissive.length)}.`));
     }
-
+    if (f.approved.length > 0) {
+        lines.push(colors.green(`✅  Approved in ${f.approvedIn ?? 'your policy'}: ${plural(f.approved.length)}.`));
+    }
     for (const section of SECTIONS) {
         const entries = f[section.key];
         if (entries.length === 0) {
@@ -296,6 +305,7 @@ export const renderSummaryMarkdown = (f: Findings, reportPath: string) => {
             '| | Packages |',
             '| --- | --- |',
             `| ✅ Permissive | ${f.permissive.length} |`,
+            ...(f.approved.length > 0 ? [`| ✅ Approved in \`${f.approvedIn ?? 'your policy'}\` | ${f.approved.length} |`] : []),
             ...SECTIONS.map((s) => `| ${s.icon} ${s.title} | ${f[s.key].length} |`),
         ].join('\n'),
     ];
@@ -336,6 +346,7 @@ export const toJSON = (pkgs: Package[], f: Findings, version: string) => ({
         checked: f.checked,
         byEcosystem: f.byEcosystem,
         permissive: f.permissive.length,
+        approved: f.approved.length,
         weakCopyleft: f.weakCopyleft.length,
         strongCopyleft: f.strongCopyleft.length,
         review: f.review.length,
@@ -351,6 +362,7 @@ export const toJSON = (pkgs: Package[], f: Findings, version: string) => ({
         licenses: p.licenses,
         risk: p.licenses.length === 0 ? 'missing' : (p.risk ?? Risk.unknown),
         direct: p.direct,
+        approved: p.approved ?? false,
         via: p.via ?? [],
         path: p.path ?? null,
         description: p.description ?? null,

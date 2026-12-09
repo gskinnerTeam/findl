@@ -107,6 +107,27 @@ npm/readline = BSD-3-Clause
 - Licenses are normalised like any other (`mit` → `MIT`, `Apache 2.0` → `Apache-2.0`). Anything that isn't an SPDX id is listed under licenses to review by hand. With `--check` it also fails unless your `.grant.yaml` allows it (e.g. `allow: [LicenseRef-Syncfusion-*]`).
 - findl warns about malformed lines and about lines that no longer match any package.
 
+## Approving licenses
+
+Some licenses that aren't standard open-source ones are fine to ship, such as Google's "Android Software Development Kit License". Once you've reviewed one, add it to the `allow` list in a `.grant.yaml` at the project root, with a comment recording who approved it and why:
+
+```yaml
+allow:
+  - 0BSD
+  - Apache-2.0
+  - BSD-2-Clause
+  - BSD-3-Clause
+  - ISC
+  - MIT
+  # Google's Android SDK terms. Reviewed by legal, Dec 2026: fine for our apps.
+  - Android Software Development Kit License
+require-license: true
+```
+
+- Packages whose licenses the file allows stop being flagged, and the summary counts them as "✅ Approved in .grant.yaml". They stay in the report. This works with or without `--check`, and also covers copyleft licenses you've signed off.
+- A `.grant.yaml` replaces findl's default policy, so list the permissive licenses you accept too. With `--check`, anything not allowed fails.
+- License names must match the report exactly (globs work: `LicenseRef-Syncfusion-*`). To give a package a different license name first, use `.findllicenses`.
+
 ## Console summary
 
 After writing the report, findl groups packages by grant's risk category:

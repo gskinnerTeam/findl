@@ -31,6 +31,8 @@ export type Package = {
     /** File the package was found in, relative to cwd. */
     source: string;
     risk?: Risk;
+    /** Not permissive, but the project's .grant.yaml allows its license: it's been reviewed. */
+    approved?: boolean;
 };
 
 export type Options = {

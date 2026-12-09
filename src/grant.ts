@@ -156,17 +156,19 @@ require-license: true
  * Runs `grant check` on the SBOM with the project's .grant.yaml (or findl's
  * default policy) and returns the packages it denies.
  */
+export const findProjectPolicy = (cwd: string) =>
+    ['.grant.yaml', '.grant.yml'].map((f) => path.join(cwd, f)).find((f) => fs.existsSync(f));
+
 export const checkPolicy = async (grant: string, pkgs: Package[], sbomPath: string, cwd: string) => {
-    const projectPolicy = ['.grant.yaml', '.grant.yml']
-        .map((f) => path.join(cwd, f))
-        .find((f) => fs.existsSync(f));
+    const projectPolicy = findProjectPolicy(cwd);
     const policy = projectPolicy ?? path.join(path.dirname(sbomPath), 'policy.yaml');
     if (!projectPolicy) {
         fs.writeFileSync(policy, DEFAULT_POLICY);
     }
     const found = await runGrant(grant, ['check', sbomPath, '--config', policy], sbomPath);
     const denied = pkgs.filter((pkg) => findMatch(found, pkg)?.decision === 'deny');
-    return { denied, policy: projectPolicy ?? 'findl default policy' };
+    const allowed = pkgs.filter((pkg) => findMatch(found, pkg)?.decision === 'allow');
+    return { denied, allowed, policy: projectPolicy ?? 'findl default policy' };
 };
 
 /** Writes the SBOM to a new temp folder (the caller removes it). */

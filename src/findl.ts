@@ -8,12 +8,12 @@ import { enrichNpm } from './collectors/npm';
 import { enrichPub } from './collectors/pub';
 import { enrichSwift } from './collectors/swift';
 import { applyLicenseRules, LICENSES_FILE, loadLicenseRules, packageMatcher } from './overrides';
-import { assessRisk, checkPolicy, writeSbom } from './grant';
+import { assessRisk, checkPolicy, findProjectPolicy, writeSbom } from './grant';
 import { assignPaths, packageId, unreachable } from './paths';
 import { hasIssue, issueCount, printSummary, renderMarkdown, renderSummaryMarkdown, summarize, toJSON } from './report';
 import { scanDirectory, toPackages } from './syft';
 import { resolveTool } from './tools';
-import { Options, Package } from './types';
+import { Options, Package, Risk } from './types';
 import { findFiles, log, readJSON, readText, setOffline, setVerbose } from './util';
 
 export const IGNORE_FILE = '.findlignore';
@@ -216,12 +216,21 @@ export const findl = async (options: Options): Promise<number> => {
         await assessRisk(grant, pkgs, sbom);
 
         let policy: { name: string; denied: Package[] } | undefined;
-        if (options.check) {
+        const projectPolicy = findProjectPolicy(options.cwd);
+        const policyName = projectPolicy ? path.relative(options.cwd, projectPolicy) : undefined;
+        // A project policy is read even without --check: licenses it allows have been reviewed.
+        if (options.check || projectPolicy) {
             const result = await checkPolicy(grant, pkgs, sbom, options.cwd);
-            const name = result.policy === 'findl default policy' ? result.policy : path.relative(options.cwd, result.policy);
-            policy = { name, denied: result.denied };
+            if (projectPolicy) {
+                for (const pkg of result.allowed) {
+                    pkg.approved = pkg.licenses.length > 0 && pkg.risk !== Risk.low;
+                }
+            }
+            if (options.check) {
+                policy = { name: policyName ?? result.policy, denied: result.denied };
+            }
         }
-        const findings = summarize(listed, policy, pkgs);
+        const findings = summarize(listed, policy, pkgs, policyName);
 
         fs.writeFileSync(options.out, renderMarkdown(listed));
         printSummary(findings, options.out);
