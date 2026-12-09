@@ -197,9 +197,12 @@ const runGradle = (root: string, args: string[]) => {
         : exec(path.join(root, 'gradlew'), args, options);
 };
 
-/** Android app modules: folders with a gradlew wrapper and an app/ module. */
+/**
+ * Android app modules: folders with a gradlew wrapper and an app/ module.
+ * Deep enough for monorepos (apps/<app>/android/gradlew).
+ */
 export const findGradleApps = (cwd: string) =>
-    findFiles(cwd, (n) => n === 'gradlew', 2)
+    findFiles(cwd, (n) => n === 'gradlew', 4)
         .map((f) => path.dirname(f))
         .filter((dir) =>
             ['build.gradle', 'build.gradle.kts'].some((f) =>

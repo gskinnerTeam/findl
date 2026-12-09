@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { describe, expect, it } from 'vitest';
-import { npmMavenRepos, parseDependencyTree, parsePom } from '../src/collectors/gradle';
+import { findGradleApps, npmMavenRepos, parseDependencyTree, parsePom } from '../src/collectors/gradle';
 
 const tree = fs.readFileSync(path.join(__dirname, 'fixtures', 'gradle-dependencies.txt'), 'utf8');
 
@@ -83,6 +83,28 @@ describe('npmMavenRepos', () => {
         const lookup = npmMavenRepos([root]);
         expect(lookup({ group: 'expo.modules.asset', artifact: 'expo.modules.asset', version: '12.0.12' })).toBe('expo-asset');
         expect(lookup({ group: 'androidx.core', artifact: 'core', version: '1.0.0' })).toBeUndefined();
+        fs.rmSync(root, { recursive: true });
+    });
+});
+
+describe('findGradleApps', () => {
+    it('finds Android apps in monorepo workspaces', () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'findl-gradle-apps-'));
+        const touch = (...parts: string[]) => {
+            fs.mkdirSync(path.join(root, ...parts.slice(0, -1)), { recursive: true });
+            fs.writeFileSync(path.join(root, ...parts), '');
+        };
+        touch('android', 'gradlew');
+        touch('android', 'app', 'build.gradle');
+        touch('apps', 'scorer', 'android', 'gradlew');
+        touch('apps', 'scorer', 'android', 'app', 'build.gradle.kts');
+        // A library module's wrapper has no app/ module.
+        touch('modules', 'socket-server', 'android', 'gradlew');
+        touch('modules', 'socket-server', 'android', 'build.gradle');
+
+        expect(findGradleApps(root).sort()).toEqual(
+            [path.join(root, 'android'), path.join(root, 'apps', 'scorer', 'android')].sort(),
+        );
         fs.rmSync(root, { recursive: true });
     });
 });
